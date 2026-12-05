@@ -17,6 +17,7 @@ from core import extract_features, split_data, synthetic_data
 from data_io import (
     aligned_vector_variables, build_emg_frame, build_emg_frame_with_file_label,
     load_mat_variables, orient_signal_matrix, sha256_bytes,
+    detect_paired_gesture_channel_matrices, build_paired_gesture_mat_frame,
 )
 from experiments import run_experiment
 from advanced_evaluation import run_cross_subject_evaluation
@@ -489,380 +490,485 @@ if mode in ("NinaPro / MATLAB MAT", "بيانات EMG خاصة / MATLAB MAT"):
         file_token = upload_token
         try:
             variables = cached_load_mat(file_payloads[0][1])
-            signal_candidates = []
-            for name, value in variables.items():
-                try:
-                    oriented = orient_signal_matrix(value)
-                    if oriented.shape[1] >= 1 and oriented.shape[0] >= 2:
-                        signal_candidates.append(name)
-                except (ValueError, TypeError):
-                    continue
+            paired_file_variables = [(file_payloads[0][0], variables)]
+            for filename, payload in file_payloads[1:]:
+                paired_file_variables.append((filename, cached_load_mat(payload)))
+            paired_layouts = [
+                (filename, detect_paired_gesture_channel_matrices(file_variables))
+                for filename, file_variables in paired_file_variables
+            ]
+            paired_flags = [layout is not None for _, layout in paired_layouts]
 
-            if not signal_candidates:
-                st.error("لم أجد مصفوفة إشارة رقمية ثنائية الأبعاد في ملف MAT الأول.")
-            else:
-                preferred_signals = [x for x in signal_candidates if x.split(".")[-1].lower() in {"emg", "cyl_ch1"}]
-                signal_default = preferred_signals[0] if preferred_signals else signal_candidates[0]
-                signal_name = st.selectbox(
-                    "متغير مصفوفة الإشارة", signal_candidates,
-                    index=signal_candidates.index(signal_default),
-                    key=f"mat_signal_{upload_token[:12]}",
+            if any(paired_flags) and not all(paired_flags):
+                raise ValueError(
+                    "ملفات MAT المرفوعة تمزج بين بنيتين مختلفتين. "
+                    "ارفع ملفات مصفوفات الحركات المزدوجة معًا أو استخدم مجموعة ملفات MAT التقليدية منفصلة."
                 )
-                signal = orient_signal_matrix(variables[signal_name])
-                n_samples, n_channels = signal.shape
-                vector_candidates = aligned_vector_variables(variables, n_samples)
 
-                preferred_label_names = {
-                    "restimulus", "stimulus", "gesture", "gesture_label", "gesturelabel",
-                    "label", "labels", "class", "class_label", "classlabel", "target",
-                    "targets", "movement", "movement_label", "activity", "activity_label",
-                    "gesture_id", "class_id", "movement_id", "activity_id",
-                }
-                label_defaults = [
-                    name for name in vector_candidates
-                    if name.split(".")[-1].strip("_").lower() in preferred_label_names
+            if all(paired_flags):
+                reference_layout = paired_layouts[0][1]
+                frames = []
+                subject_ids = []
+                summaries = []
+                for (filename, file_variables), (_, layout) in zip(
+                    paired_file_variables, paired_layouts
+                ):
+                    if (
+                        layout["gesture_codes"] != reference_layout["gesture_codes"]
+                        or layout["shape"] != reference_layout["shape"]
+                    ):
+                        raise ValueError(
+                            f"بنية ملف {filename} تختلف عن بقية الملفات: "
+                            "يجب أن تتطابق الحركات وأبعاد التكرارات والعينات."
+                        )
+                    subject_id = filename.rsplit(".", 1)[0]
+                    frame_i, paired_channels, file_summary = build_paired_gesture_mat_frame(
+                        file_variables,
+                        subject_id=subject_id,
+                        source_file=filename,
+                    )
+                    frames.append(frame_i)
+                    subject_ids.append(subject_id)
+                    summaries.append(file_summary)
+
+                raw_frame = pd.concat(frames, ignore_index=True)
+                label_col = "gesture_label"
+                channels = ["ch_01", "ch_02"]
+                segment_cols = ["subject_id", "recording_id"]
+                metadata_cols = [
+                    "subject_id", "recording_id", "source_file",
+                    "gesture_code", "repetition", "sample_index",
                 ]
-                label_defaults.sort(
-                    key=lambda name: (
-                        0 if name.split(".")[-1].lower() == "restimulus" else
-                        1 if name.split(".")[-1].lower() == "stimulus" else 2
+                split_groups = ["subject_id"]
+                subject_variable = "subject_id"
+                selected_segment_variables = ["recording_id"]
+                preprocessing_info["sampling_rate_hz"] = None
+                preprocessing_info["sampling_rate_source_variable"] = (
+                    "not present in paired gesture/channel MAT variables"
+                )
+                preprocessing_info["label_variable"] = "gesture_label"
+                preprocessing_info["label_source"] = (
+                    "gesture prefix in paired MAT variables (<gesture>_ch1/ch2)"
+                )
+                file_token = sha256_bytes(token_payload)
+                dataset_info = {
+                    "name": f"Paired gesture MAT dataset ({len(file_payloads)} files)",
+                    "kind": "MAT paired gesture/channel matrices",
+                    "files": [name for name, _ in file_payloads],
+                    "sha256": file_token,
+                    "raw_samples": int(len(raw_frame)),
+                    "channels": channels,
+                    "subjects": sorted(subject_ids),
+                    "classes": sorted(raw_frame[label_col].astype(str).unique().tolist()),
+                    "label_source": preprocessing_info["label_source"],
+                    "subject_id_source": "filename stem; verify one file per participant",
+                    "mat_layout": "each <gesture>_ch1/ch2 matrix is repetitions × samples",
+                    "repetitions_per_subject_per_class": int(reference_layout["repetitions_per_gesture"]),
+                    "samples_per_repetition": int(reference_layout["samples_per_repetition"]),
+                    "recordings": int(sum(item["recordings"] for item in summaries)),
+                    "sampling_rate_hz": None,
+                    "is_synthetic": False,
+                }
+                st.success(
+                    f"تم التعرف تلقائيًا على بنية مصفوفات الحركات: "
+                    f"{len(file_payloads)} ملفات، {len(subject_ids)} معرفات مستمدة من أسماء الملفات، "
+                    f"{len(reference_layout['gesture_codes'])} حركات، "
+                    f"{reference_layout['repetitions_per_gesture']} تكرارًا لكل حركة في كل ملف، "
+                    f"{reference_layout['samples_per_repetition']:,} عينة لكل تكرار، وقناتان."
+                )
+                st.info(
+                    "استُخرجت فئة الحركة من بادئة اسم المتغير (مثل cyl_ch1/cyl_ch2)، "
+                    "وجُمعت القناتان في كل تسجيل مستقل. لم يُستنتج تردد أخذ العينات؛ "
+                    "لن تُطبق المرشحات الزمنية حتى تُدخل التردد الموثق."
+                )
+                st.caption(
+                    "تنبيه: استُخدم اسم الملف معرفًا مؤقتًا للمشارك. يجب التأكد أن كل ملف يمثل شخصًا مختلفًا. "
+                    "لم تُستخدم كلمات female/male كمدخلات للنموذج."
+                )
+                st.caption(
+                    f"إجمالي صفوف العينات المجمعة: {len(raw_frame):,}؛ "
+                    f"التسجيلات المستقلة: {dataset_info['recordings']:,}."
+                )
+            else:
+                st.caption(
+                    "لم تُكتشف بنية <gesture>_ch1/ch2؛ سيستخدم التطبيق مستورد MAT العام."
+                )
+
+            else:
+                signal_candidates = []
+                for name, value in variables.items():
+                    try:
+                        oriented = orient_signal_matrix(value)
+                        if oriented.shape[1] >= 1 and oriented.shape[0] >= 2:
+                            signal_candidates.append(name)
+                    except (ValueError, TypeError):
+                        continue
+
+                if not signal_candidates:
+                    st.error("لم أجد مصفوفة إشارة رقمية ثنائية الأبعاد في ملف MAT الأول.")
+                else:
+                    preferred_signals = [x for x in signal_candidates if x.split(".")[-1].lower() in {"emg", "cyl_ch1"}]
+                    signal_default = preferred_signals[0] if preferred_signals else signal_candidates[0]
+                    signal_name = st.selectbox(
+                        "متغير مصفوفة الإشارة", signal_candidates,
+                        index=signal_candidates.index(signal_default),
+                        key=f"mat_signal_{upload_token[:12]}",
                     )
-                )
+                    signal = orient_signal_matrix(variables[signal_name])
+                    n_samples, n_channels = signal.shape
+                    vector_candidates = aligned_vector_variables(variables, n_samples)
 
-                label_options = ["اكتشاف تلقائي لكل تسجيل"]
-                if vector_candidates:
-                    label_options.append("اختيار متغير فئة داخل MAT")
-                label_options.append("تعيين يدوي لكل تسجيل")
-                label_source = st.radio(
-                    "طريقة تعيين فئة الحركة",
-                    label_options,
-                    index=0,
-                    horizontal=True,
-                    key=f"mat_label_source_{upload_token[:12]}",
-                )
+                    preferred_label_names = {
+                        "restimulus", "stimulus", "gesture", "gesture_label", "gesturelabel",
+                        "label", "labels", "class", "class_label", "classlabel", "target",
+                        "targets", "movement", "movement_label", "activity", "activity_label",
+                        "gesture_id", "class_id", "movement_id", "activity_id",
+                    }
+                    label_defaults = [
+                        name for name in vector_candidates
+                        if name.split(".")[-1].strip("_").lower() in preferred_label_names
+                    ]
+                    label_defaults.sort(
+                        key=lambda name: (
+                            0 if name.split(".")[-1].lower() == "restimulus" else
+                            1 if name.split(".")[-1].lower() == "stimulus" else 2
+                        )
+                    )
 
-                label_name = None
-                if label_source == "اختيار متغير فئة داخل MAT":
-                    label_name = st.selectbox(
-                        "متغير تسمية الحركة (Gesture label)",
-                        label_defaults or vector_candidates,
+                    label_options = ["اكتشاف تلقائي لكل تسجيل"]
+                    if vector_candidates:
+                        label_options.append("اختيار متغير فئة داخل MAT")
+                    label_options.append("تعيين يدوي لكل تسجيل")
+                    label_source = st.radio(
+                        "طريقة تعيين فئة الحركة",
+                        label_options,
                         index=0,
-                        key=f"mat_label_{upload_token[:12]}",
-                        help=(
-                            "اختر متجهًا يحتوي تسمية الحركة لكل عينة، مثل restimulus أو stimulus. "
-                            "لا تختَر repetition أو رقم التسجيل بوصفه فئة حركة."
-                        ),
+                        horizontal=True,
+                        key=f"mat_label_source_{upload_token[:12]}",
                     )
-                    label_col = label_name
-                    preprocessing_info["label_variable"] = label_col
-                    preprocessing_info["label_source"] = "MAT sample-aligned variable (user selected)"
-                elif label_source == "اكتشاف تلقائي لكل تسجيل":
-                    if label_defaults:
-                        label_name = label_defaults[0]
+
+                    label_name = None
+                    if label_source == "اختيار متغير فئة داخل MAT":
+                        label_name = st.selectbox(
+                            "متغير تسمية الحركة (Gesture label)",
+                            label_defaults or vector_candidates,
+                            index=0,
+                            key=f"mat_label_{upload_token[:12]}",
+                            help=(
+                                "اختر متجهًا يحتوي تسمية الحركة لكل عينة، مثل restimulus أو stimulus. "
+                                "لا تختَر repetition أو رقم التسجيل بوصفه فئة حركة."
+                            ),
+                        )
                         label_col = label_name
                         preprocessing_info["label_variable"] = label_col
-                        preprocessing_info["label_source"] = "MAT sample-aligned label (auto-detected)"
-                        st.success(
-                            f"تم التعرف تلقائيًا على متجه الفئة «{label_name}»؛ "
-                            "سيستخدم المختبر التسمية الموجودة لكل عينة."
-                        )
+                        preprocessing_info["label_source"] = "MAT sample-aligned variable (user selected)"
+                    elif label_source == "اكتشاف تلقائي لكل تسجيل":
+                        if label_defaults:
+                            label_name = label_defaults[0]
+                            label_col = label_name
+                            preprocessing_info["label_variable"] = label_col
+                            preprocessing_info["label_source"] = "MAT sample-aligned label (auto-detected)"
+                            st.success(
+                                f"تم التعرف تلقائيًا على متجه الفئة «{label_name}»؛ "
+                                "سيستخدم المختبر التسمية الموجودة لكل عينة."
+                            )
+                        else:
+                            label_col = "gesture_label"
+                            preprocessing_info["label_variable"] = label_col
+                            preprocessing_info["label_source"] = "automatic file-level gesture inference"
+                            st.info(
+                                "سيحاول المختبر اكتشاف الحركة من اسم الملف، أو من متغير فئة مفرد داخل MAT، "
+                                "أو من اسم متغير الإشارة مثل cyl_ch1. يمكنك مراجعة النتائج وتعديلها قبل الاستيراد."
+                            )
+                            if not vector_candidates:
+                                inventory_rows = []
+                                for variable_name, variable_value in variables.items():
+                                    array = np.asarray(variable_value)
+                                    inventory_rows.append({
+                                        "المتغير": variable_name,
+                                        "الشكل": " × ".join(str(dim) for dim in array.shape) or "قيمة مفردة",
+                                        "الأبعاد": int(array.ndim),
+                                        "عدد العناصر": int(array.size),
+                                        "النوع": str(array.dtype),
+                                    })
+                                with st.expander("فحص بنية متغيرات ملف MAT", expanded=False):
+                                    st.dataframe(
+                                        pd.DataFrame(inventory_rows),
+                                        use_container_width=True,
+                                        hide_index=True,
+                                    )
                     else:
                         label_col = "gesture_label"
                         preprocessing_info["label_variable"] = label_col
-                        preprocessing_info["label_source"] = "automatic file-level gesture inference"
-                        st.info(
-                            "سيحاول المختبر اكتشاف الحركة من اسم الملف، أو من متغير فئة مفرد داخل MAT، "
-                            "أو من اسم متغير الإشارة مثل cyl_ch1. يمكنك مراجعة النتائج وتعديلها قبل الاستيراد."
-                        )
-                        if not vector_candidates:
-                            inventory_rows = []
-                            for variable_name, variable_value in variables.items():
-                                array = np.asarray(variable_value)
-                                inventory_rows.append({
-                                    "المتغير": variable_name,
-                                    "الشكل": " × ".join(str(dim) for dim in array.shape) or "قيمة مفردة",
-                                    "الأبعاد": int(array.ndim),
-                                    "عدد العناصر": int(array.size),
-                                    "النوع": str(array.dtype),
-                                })
-                            with st.expander("فحص بنية متغيرات ملف MAT", expanded=False):
-                                st.dataframe(
-                                    pd.DataFrame(inventory_rows),
-                                    use_container_width=True,
-                                    hide_index=True,
-                                )
-                else:
-                    label_col = "gesture_label"
-                    preprocessing_info["label_variable"] = label_col
-                    preprocessing_info["label_source"] = "manual file-level class label"
-                    st.warning(
-                        "أدخل فئة كل تسجيل يدويًا. استخدم ذلك فقط إذا كان كل ملف يحتوي حركة واحدة طوال التسجيل؛ "
-                        "أما الملفات متعددة الحركات فتحتاج متجه فئة لكل عينة."
-                    )
-
-                group_candidates = [name for name in vector_candidates if name != label_name]
-                suggested_groups = [
-                    name for name in group_candidates
-                    if any(key in name.lower() for key in [
-                        "repetition", "rerepetition", "trial", "record",
-                        "session", "subject", "subj", "participant", "person",
-                    ])
-                ]
-                label_leaf = label_name.split(".")[-1].lower() if label_name else ""
-                preferred_repeat = (
-                    "rerepetition" if "restimulus" in label_leaf
-                    else "repetition" if "stimulus" in label_leaf
-                    else None
-                )
-                if preferred_repeat:
-                    suggested_groups.sort(
-                        key=lambda name: (
-                            0 if name.split(".")[-1].lower() == preferred_repeat else
-                            1 if "repetition" in name.split(".")[-1].lower() else 2
-                        )
-                    )
-                selected_segment_variables = st.multiselect(
-                    "متغيرات حدود المقاطع/التسجيلات داخل الملف",
-                    group_candidates,
-                    default=suggested_groups[:1],
-                    key=f"mat_segments_{upload_token[:12]}",
-                    help="مثل rerepetition مع restimulus أو repetition مع stimulus. حد الملف يضاف تلقائيًا.",
-                )
-
-                manual_labels = {}
-                labels_complete = True
-                if label_name is None:
-                    proposed_labels = []
-                    for file_index, (filename, payload) in enumerate(file_payloads):
-                        file_variables = cached_load_mat(payload)
-                        if label_source == "اكتشاف تلقائي لكل تسجيل":
-                            inferred_label, inference_source = infer_recording_gesture(
-                                filename, signal_name, file_variables
-                            )
-                        else:
-                            inferred_label, inference_source = None, "إدخال يدوي"
-                        proposed_labels.append({
-                            "رقم التسجيل": file_index + 1,
-                            "اسم الملف": filename,
-                            "فئة الحركة": inferred_label or "",
-                            "مصدر الاكتشاف": inference_source,
-                        })
-
-                    st.markdown("**تعيين فئة الحركة لكل تسجيل**")
-                    if label_source == "اكتشاف تلقائي لكل تسجيل":
-                        auto_count = sum(bool(row["فئة الحركة"]) for row in proposed_labels)
-                        st.caption(
-                            f"اكتُشفت فئة تلقائيًا في {auto_count} من أصل {len(proposed_labels)} تسجيلات. "
-                            "الخانة قابلة للتعديل للتصحيح، ويمكنك استكمال التسجيلات غير المحددة."
-                        )
-                    mapping_df = st.data_editor(
-                        pd.DataFrame(proposed_labels),
-                        hide_index=True,
-                        use_container_width=True,
-                        disabled=["رقم التسجيل", "اسم الملف", "مصدر الاكتشاف"],
-                        key=f"mat_gesture_mapping_{upload_token[:12]}_{signal_name}",
-                        num_rows="fixed",
-                        column_config={
-                            "فئة الحركة": st.column_config.TextColumn(
-                                "فئة الحركة",
-                                help="تُملأ تلقائيًا عند وجود دليل واضح؛ راجعها وعدّلها إذا لزم الأمر.",
-                            )
-                        },
-                    )
-                    manual_labels = {
-                        int(row["رقم التسجيل"]) - 1: (str(row["فئة الحركة"]).strip() if pd.notna(row["فئة الحركة"]) else "")
-                        for _, row in mapping_df.iterrows()
-                    }
-                    labels_complete = (
-                        len(manual_labels) == len(file_payloads)
-                        and all(manual_labels.get(index, "") for index in range(len(file_payloads)))
-                    )
-                    if not labels_complete:
-                        unresolved = [
-                            file_payloads[index][0]
-                            for index in range(len(file_payloads))
-                            if not manual_labels.get(index, "")
-                        ]
+                        preprocessing_info["label_source"] = "manual file-level class label"
                         st.warning(
-                            "تعذر اكتشاف فئة بعض التسجيلات تلقائيًا. أكمل الخانات الفارغة فقط: "
-                            + "، ".join(unresolved)
+                            "أدخل فئة كل تسجيل يدويًا. استخدم ذلك فقط إذا كان كل ملف يحتوي حركة واحدة طوال التسجيل؛ "
+                            "أما الملفات متعددة الحركات فتحتاج متجه فئة لكل عينة."
                         )
-                    elif label_source == "اكتشاف تلقائي لكل تسجيل":
-                        st.success("تم تعيين فئات الحركة تلقائيًا لجميع التسجيلات. راجع الجدول قبل المتابعة.")
-                    if labels_complete:
-                        file_token = sha256_bytes(
-                            token_payload + b"\0recording-labels\0" +
-                            json.dumps(manual_labels, ensure_ascii=False, sort_keys=True).encode("utf-8")
+
+                    group_candidates = [name for name in vector_candidates if name != label_name]
+                    suggested_groups = [
+                        name for name in group_candidates
+                        if any(key in name.lower() for key in [
+                            "repetition", "rerepetition", "trial", "record",
+                            "session", "subject", "subj", "participant", "person",
+                        ])
+                    ]
+                    label_leaf = label_name.split(".")[-1].lower() if label_name else ""
+                    preferred_repeat = (
+                        "rerepetition" if "restimulus" in label_leaf
+                        else "repetition" if "stimulus" in label_leaf
+                        else None
+                    )
+                    if preferred_repeat:
+                        suggested_groups.sort(
+                            key=lambda name: (
+                                0 if name.split(".")[-1].lower() == preferred_repeat else
+                                1 if "repetition" in name.split(".")[-1].lower() else 2
+                            )
                         )
-                        if len(set(manual_labels.values())) < 2:
-                            st.warning(
-                                "جميع التسجيلات تحمل الفئة نفسها. يمكن فحص الإشارة واستخراج خصائصها، "
-                                "لكن تدريب KNN وPNN يتطلب فئتين حقيقيتين على الأقل."
-                            )
+                    selected_segment_variables = st.multiselect(
+                        "متغيرات حدود المقاطع/التسجيلات داخل الملف",
+                        group_candidates,
+                        default=suggested_groups[:1],
+                        key=f"mat_segments_{upload_token[:12]}",
+                        help="مثل rerepetition مع restimulus أو repetition مع stimulus. حد الملف يضاف تلقائيًا.",
+                    )
 
-                subject_candidates = [
-                    name for name, value in variables.items()
-                    if name.split(".")[-1].strip("_").lower()
-                    in {"subject", "subj", "subjectid", "subject_id", "participant", "participant_id"}
-                    and np.asarray(value).size == 1
-                ]
-                filename_subjects_available = all(
-                    re.match(r"(?i)^s(\d+)[_-]", filename) is not None
-                    for filename, _ in file_payloads
-                )
-                subject_options = ["— لا يوجد —", *subject_candidates]
-                if filename_subjects_available:
-                    subject_options.append("من اسم ملف NinaPro (S<رقم>_...)")
-                subject_variable = st.selectbox(
-                    "متغير رقم الشخص (إن وجد)",
-                    subject_options,
-                    index=1 if subject_candidates else (
-                        len(subject_options) - 1 if filename_subjects_available else 0
-                    ),
-                    key=f"mat_subject_{upload_token[:12]}",
-                )
-                if subject_variable == "من اسم ملف NinaPro (S<رقم>_...)":
-                    subject_variable = "__filename_subject__"
-                elif subject_variable == "— لا يوجد —":
-                    subject_variable = None
-
-                channel_indices = st.multiselect(
-                    "قنوات sEMG المستخدمة", list(range(n_channels)),
-                    default=list(range(n_channels)),
-                    format_func=lambda value: f"Channel {value + 1}",
-                    key=f"mat_channels_{upload_token[:12]}",
-                )
-
-                if channel_indices and (label_name is not None or labels_complete):
-                    frames = []
-                    subjects = []
-                    frequencies = []
-                    for file_index, (filename, payload) in enumerate(file_payloads):
-                        file_variables = cached_load_mat(payload)
-                        if signal_name not in file_variables:
-                            available = ", ".join(file_variables.keys()) or "لا توجد متغيرات رقمية"
-                            raise ValueError(
-                                f"الملف {filename} لا يحتوي متغير الإشارة {signal_name}. "
-                                f"المتغيرات المقروءة: {available}"
-                            )
-                        if label_name:
-                            if label_name not in file_variables:
-                                raise ValueError(
-                                    f"الملف {filename} لا يحتوي متغير الفئة {label_name}."
+                    manual_labels = {}
+                    labels_complete = True
+                    if label_name is None:
+                        proposed_labels = []
+                        for file_index, (filename, payload) in enumerate(file_payloads):
+                            file_variables = cached_load_mat(payload)
+                            if label_source == "اكتشاف تلقائي لكل تسجيل":
+                                inferred_label, inference_source = infer_recording_gesture(
+                                    filename, signal_name, file_variables
                                 )
-                            frame_i, channel_names_i = build_emg_frame(
-                                file_variables, signal_name, label_name,
-                                selected_segment_variables, channel_indices,
-                            )
-                        else:
-                            frame_i, channel_names_i = build_emg_frame_with_file_label(
-                                file_variables, signal_name, manual_labels[file_index],
-                                selected_segment_variables, channel_indices,
-                                label_column="gesture_label",
-                            )
-
-                        expected_channels = [f"ch_{index + 1:02d}" for index in channel_indices]
-                        if channel_names_i != expected_channels:
-                            raise ValueError(f"شكل القنوات غير متطابق في الملف {filename}.")
-                        frame_i["source_file"] = filename
-
-                        if subject_variable:
-                            if subject_variable == "__filename_subject__":
-                                match = re.match(r"(?i)^s(\d+)[_-]", filename)
-                                if not match:
-                                    raise ValueError(f"تعذر استخراج رقم الشخص من اسم الملف {filename}.")
-                                subject_id = match.group(1)
                             else:
-                                if (
-                                    subject_variable not in file_variables
-                                    or np.asarray(file_variables[subject_variable]).size != 1
-                                ):
-                                    raise ValueError(
-                                        f"متغير الشخص {subject_variable} غير موجود/غير مفرد في {filename}."
-                                    )
-                                subject_id = str(
-                                    np.asarray(file_variables[subject_variable]).squeeze().item()
+                                inferred_label, inference_source = None, "إدخال يدوي"
+                            proposed_labels.append({
+                                "رقم التسجيل": file_index + 1,
+                                "اسم الملف": filename,
+                                "فئة الحركة": inferred_label or "",
+                                "مصدر الاكتشاف": inference_source,
+                            })
+
+                        st.markdown("**تعيين فئة الحركة لكل تسجيل**")
+                        if label_source == "اكتشاف تلقائي لكل تسجيل":
+                            auto_count = sum(bool(row["فئة الحركة"]) for row in proposed_labels)
+                            st.caption(
+                                f"اكتُشفت فئة تلقائيًا في {auto_count} من أصل {len(proposed_labels)} تسجيلات. "
+                                "الخانة قابلة للتعديل للتصحيح، ويمكنك استكمال التسجيلات غير المحددة."
+                            )
+                        mapping_df = st.data_editor(
+                            pd.DataFrame(proposed_labels),
+                            hide_index=True,
+                            use_container_width=True,
+                            disabled=["رقم التسجيل", "اسم الملف", "مصدر الاكتشاف"],
+                            key=f"mat_gesture_mapping_{upload_token[:12]}_{signal_name}",
+                            num_rows="fixed",
+                            column_config={
+                                "فئة الحركة": st.column_config.TextColumn(
+                                    "فئة الحركة",
+                                    help="تُملأ تلقائيًا عند وجود دليل واضح؛ راجعها وعدّلها إذا لزم الأمر.",
                                 )
-                            frame_i["subject_id"] = subject_id
-                            subjects.append(subject_id)
-
-                        _, freq_value = scalar_mat_value(
-                            file_variables,
-                            {"frequency", "sampling_frequency", "samplingrate", "sampling_rate", "fs"},
+                            },
                         )
-                        if freq_value is not None:
-                            try:
-                                frequencies.append(float(freq_value))
-                            except ValueError:
-                                pass
-                        frames.append(frame_i)
+                        manual_labels = {
+                            int(row["رقم التسجيل"]) - 1: (str(row["فئة الحركة"]).strip() if pd.notna(row["فئة الحركة"]) else "")
+                            for _, row in mapping_df.iterrows()
+                        }
+                        labels_complete = (
+                            len(manual_labels) == len(file_payloads)
+                            and all(manual_labels.get(index, "") for index in range(len(file_payloads)))
+                        )
+                        if not labels_complete:
+                            unresolved = [
+                                file_payloads[index][0]
+                                for index in range(len(file_payloads))
+                                if not manual_labels.get(index, "")
+                            ]
+                            st.warning(
+                                "تعذر اكتشاف فئة بعض التسجيلات تلقائيًا. أكمل الخانات الفارغة فقط: "
+                                + "، ".join(unresolved)
+                            )
+                        elif label_source == "اكتشاف تلقائي لكل تسجيل":
+                            st.success("تم تعيين فئات الحركة تلقائيًا لجميع التسجيلات. راجع الجدول قبل المتابعة.")
+                        if labels_complete:
+                            file_token = sha256_bytes(
+                                token_payload + b"\0recording-labels\0" +
+                                json.dumps(manual_labels, ensure_ascii=False, sort_keys=True).encode("utf-8")
+                            )
+                            if len(set(manual_labels.values())) < 2:
+                                st.warning(
+                                    "جميع التسجيلات تحمل الفئة نفسها. يمكن فحص الإشارة واستخراج خصائصها، "
+                                    "لكن تدريب KNN وPNN يتطلب فئتين حقيقيتين على الأقل."
+                                )
 
-                    raw_frame = pd.concat(frames, ignore_index=True)
-                    channels = [f"ch_{index + 1:02d}" for index in channel_indices]
-                    segment_cols = [*selected_segment_variables, "source_file"]
-                    split_options = list(segment_cols)
-                    metadata_cols = list(segment_cols)
-                    if subject_variable:
-                        segment_cols = list(dict.fromkeys(["subject_id", *segment_cols]))
-                        split_options.insert(0, "subject_id")
-                        metadata_cols = list(dict.fromkeys([*metadata_cols, "subject_id"]))
-
-                    unique_subjects = set(subjects)
-                    default_split = []
-                    if subject_variable and len(unique_subjects) >= 3:
-                        default_split = ["subject_id"]
-                    else:
-                        for candidate in selected_segment_variables:
-                            if "repetition" in candidate.lower() or "trial" in candidate.lower():
-                                if raw_frame[candidate].nunique() >= 3:
-                                    default_split = [candidate]
-                                    break
-                        if not default_split and raw_frame["source_file"].nunique() >= 3:
-                            default_split = ["source_file"]
-
-                    split_groups = st.multiselect(
-                        "مجموعات الفصل المستقل Train / Validation / Test",
-                        split_options,
-                        default=default_split,
-                        key=f"mat_split_{upload_token[:12]}",
-                        help=(
-                            "عند اختيار subject_id يُعزل الشخص كاملًا. لاختبار التكرارات داخل شخص واحد "
-                            "اختر repetition/rerepetition فقط ولا تحدد subject_id."
+                    subject_candidates = [
+                        name for name, value in variables.items()
+                        if name.split(".")[-1].strip("_").lower()
+                        in {"subject", "subj", "subjectid", "subject_id", "participant", "participant_id"}
+                        and np.asarray(value).size == 1
+                    ]
+                    filename_subjects_available = all(
+                        re.match(r"(?i)^s(\d+)[_-]", filename) is not None
+                        for filename, _ in file_payloads
+                    )
+                    subject_options = ["— لا يوجد —", *subject_candidates]
+                    if filename_subjects_available:
+                        subject_options.append("من اسم ملف NinaPro (S<رقم>_...)")
+                    subject_variable = st.selectbox(
+                        "متغير رقم الشخص (إن وجد)",
+                        subject_options,
+                        index=1 if subject_candidates else (
+                            len(subject_options) - 1 if filename_subjects_available else 0
                         ),
+                        key=f"mat_subject_{upload_token[:12]}",
+                    )
+                    if subject_variable == "من اسم ملف NinaPro (S<رقم>_...)":
+                        subject_variable = "__filename_subject__"
+                    elif subject_variable == "— لا يوجد —":
+                        subject_variable = None
+
+                    channel_indices = st.multiselect(
+                        "قنوات sEMG المستخدمة", list(range(n_channels)),
+                        default=list(range(n_channels)),
+                        format_func=lambda value: f"Channel {value + 1}",
+                        key=f"mat_channels_{upload_token[:12]}",
                     )
 
-                    if frequencies and len(set(frequencies)) == 1 and len(frequencies) == len(file_payloads):
-                        preprocessing_info["sampling_rate_hz"] = frequencies[0]
-                        preprocessing_info["sampling_rate_source_variable"] = (
-                            "Frequency (consistent across MAT files)"
-                        )
-                    elif frequencies:
-                        preprocessing_info["sampling_rate_hz"] = None
-                        preprocessing_info["sampling_rate_source_variable"] = (
-                            "inconsistent or missing across MAT files"
-                        )
-                        st.warning(
-                            "تردد أخذ العينات غير متطابق أو غير متوفر في جميع الملفات؛ "
-                            "تحقق منه قبل الترشيح."
+                    if channel_indices and (label_name is not None or labels_complete):
+                        frames = []
+                        subjects = []
+                        frequencies = []
+                        for file_index, (filename, payload) in enumerate(file_payloads):
+                            file_variables = cached_load_mat(payload)
+                            if signal_name not in file_variables:
+                                available = ", ".join(file_variables.keys()) or "لا توجد متغيرات رقمية"
+                                raise ValueError(
+                                    f"الملف {filename} لا يحتوي متغير الإشارة {signal_name}. "
+                                    f"المتغيرات المقروءة: {available}"
+                                )
+                            if label_name:
+                                if label_name not in file_variables:
+                                    raise ValueError(
+                                        f"الملف {filename} لا يحتوي متغير الفئة {label_name}."
+                                    )
+                                frame_i, channel_names_i = build_emg_frame(
+                                    file_variables, signal_name, label_name,
+                                    selected_segment_variables, channel_indices,
+                                )
+                            else:
+                                frame_i, channel_names_i = build_emg_frame_with_file_label(
+                                    file_variables, signal_name, manual_labels[file_index],
+                                    selected_segment_variables, channel_indices,
+                                    label_column="gesture_label",
+                                )
+
+                            expected_channels = [f"ch_{index + 1:02d}" for index in channel_indices]
+                            if channel_names_i != expected_channels:
+                                raise ValueError(f"شكل القنوات غير متطابق في الملف {filename}.")
+                            frame_i["source_file"] = filename
+
+                            if subject_variable:
+                                if subject_variable == "__filename_subject__":
+                                    match = re.match(r"(?i)^s(\d+)[_-]", filename)
+                                    if not match:
+                                        raise ValueError(f"تعذر استخراج رقم الشخص من اسم الملف {filename}.")
+                                    subject_id = match.group(1)
+                                else:
+                                    if (
+                                        subject_variable not in file_variables
+                                        or np.asarray(file_variables[subject_variable]).size != 1
+                                    ):
+                                        raise ValueError(
+                                            f"متغير الشخص {subject_variable} غير موجود/غير مفرد في {filename}."
+                                        )
+                                    subject_id = str(
+                                        np.asarray(file_variables[subject_variable]).squeeze().item()
+                                    )
+                                frame_i["subject_id"] = subject_id
+                                subjects.append(subject_id)
+
+                            _, freq_value = scalar_mat_value(
+                                file_variables,
+                                {"frequency", "sampling_frequency", "samplingrate", "sampling_rate", "fs"},
+                            )
+                            if freq_value is not None:
+                                try:
+                                    frequencies.append(float(freq_value))
+                                except ValueError:
+                                    pass
+                            frames.append(frame_i)
+
+                        raw_frame = pd.concat(frames, ignore_index=True)
+                        channels = [f"ch_{index + 1:02d}" for index in channel_indices]
+                        segment_cols = [*selected_segment_variables, "source_file"]
+                        split_options = list(segment_cols)
+                        metadata_cols = list(segment_cols)
+                        if subject_variable:
+                            segment_cols = list(dict.fromkeys(["subject_id", *segment_cols]))
+                            split_options.insert(0, "subject_id")
+                            metadata_cols = list(dict.fromkeys([*metadata_cols, "subject_id"]))
+
+                        unique_subjects = set(subjects)
+                        default_split = []
+                        if subject_variable and len(unique_subjects) >= 3:
+                            default_split = ["subject_id"]
+                        else:
+                            for candidate in selected_segment_variables:
+                                if "repetition" in candidate.lower() or "trial" in candidate.lower():
+                                    if raw_frame[candidate].nunique() >= 3:
+                                        default_split = [candidate]
+                                        break
+                            if not default_split and raw_frame["source_file"].nunique() >= 3:
+                                default_split = ["source_file"]
+
+                        split_groups = st.multiselect(
+                            "مجموعات الفصل المستقل Train / Validation / Test",
+                            split_options,
+                            default=default_split,
+                            key=f"mat_split_{upload_token[:12]}",
+                            help=(
+                                "عند اختيار subject_id يُعزل الشخص كاملًا. لاختبار التكرارات داخل شخص واحد "
+                                "اختر repetition/rerepetition فقط ولا تحدد subject_id."
+                            ),
                         )
 
-                    dataset_info = {
-                        "name": f"{len(file_payloads)} MAT file(s): "
-                                + ", ".join(name for name, _ in file_payloads[:5]),
-                        "kind": "NinaPro MAT" if mode.startswith("NinaPro") else "Custom MATLAB MAT",
-                        "files": [name for name, _ in file_payloads],
-                        "sha256": file_token,
-                        "raw_samples": int(len(raw_frame)),
-                        "channels": channels,
-                        "subjects": sorted(unique_subjects),
-                        "classes": sorted(raw_frame[label_col].astype(str).unique().tolist()),
-                        "label_source": preprocessing_info["label_source"],
-                        "is_synthetic": False,
-                    }
-                    st.success(
-                        f"تمت قراءة {len(file_payloads)} ملف/ملفات: "
-                        f"{len(raw_frame):,} عينة × {len(channel_indices)} قناة."
-                    )
+                        if frequencies and len(set(frequencies)) == 1 and len(frequencies) == len(file_payloads):
+                            preprocessing_info["sampling_rate_hz"] = frequencies[0]
+                            preprocessing_info["sampling_rate_source_variable"] = (
+                                "Frequency (consistent across MAT files)"
+                            )
+                        elif frequencies:
+                            preprocessing_info["sampling_rate_hz"] = None
+                            preprocessing_info["sampling_rate_source_variable"] = (
+                                "inconsistent or missing across MAT files"
+                            )
+                            st.warning(
+                                "تردد أخذ العينات غير متطابق أو غير متوفر في جميع الملفات؛ "
+                                "تحقق منه قبل الترشيح."
+                            )
+
+                        dataset_info = {
+                            "name": f"{len(file_payloads)} MAT file(s): "
+                                    + ", ".join(name for name, _ in file_payloads[:5]),
+                            "kind": "NinaPro MAT" if mode.startswith("NinaPro") else "Custom MATLAB MAT",
+                            "files": [name for name, _ in file_payloads],
+                            "sha256": file_token,
+                            "raw_samples": int(len(raw_frame)),
+                            "channels": channels,
+                            "subjects": sorted(unique_subjects),
+                            "classes": sorted(raw_frame[label_col].astype(str).unique().tolist()),
+                            "label_source": preprocessing_info["label_source"],
+                            "is_synthetic": False,
+                        }
+                        st.success(
+                            f"تمت قراءة {len(file_payloads)} ملف/ملفات: "
+                            f"{len(raw_frame):,} عينة × {len(channel_indices)} قناة."
+                        )
         except Exception as exc:
             raw_frame = None
             st.error(f"تعذر فتح ملفات MAT: {exc}")
