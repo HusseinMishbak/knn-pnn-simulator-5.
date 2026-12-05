@@ -316,6 +316,33 @@ def _make_pdf(payload: dict, figures: list[dict]) -> bytes:
     story.append(table)
     story.append(Spacer(1, .2*cm))
     p(_pdf_arabic("تعرض الجداول المقاييس المتاحة فقط من نتائج الاختبار النهائي."), "ArabicCustom")
+    for model_name, class_rows in payload.get("per_class", {}).items():
+        p(f"{model_name} — per-class metrics", "CaptionCustom")
+        class_table_rows = [["Class", "Precision", "Recall", "F1-score", "Support"]]
+        for class_name, vals in class_rows.items():
+            class_table_rows.append([
+                str(class_name),
+                _number(vals.get("precision")),
+                _number(vals.get("recall")),
+                _number(vals.get("f1-score")),
+                str(vals.get("support", "N/A")),
+            ])
+        class_table = Table(
+            class_table_rows,
+            colWidths=[3.2*cm, 2.5*cm, 2.5*cm, 2.5*cm, 2.2*cm],
+            repeatRows=1,
+        )
+        class_table.setStyle(TableStyle([
+            ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#E8EEF4")),
+            ("GRID", (0, 0), (-1, -1), .35, colors.grey),
+            ("FONTNAME", (0, 0), (-1, -1), "DejaVu"),
+            ("FONTSIZE", (0, 0), (-1, -1), 7.5),
+            ("ALIGN", (0, 0), (-1, -1), "CENTER"),
+            ("BOTTOMPADDING", (0, 0), (-1, -1), 5),
+            ("TOPPADDING", (0, 0), (-1, -1), 5),
+        ]))
+        story.append(class_table)
+        story.append(Spacer(1, .2*cm))
     for fig in figures:
         p(fig.get("caption_en", fig.get("name", "Figure")), "CaptionCustom")
         p(_pdf_arabic(fig.get("caption_ar", "شكل توضيحي")), "ArabicCustom")
