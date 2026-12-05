@@ -71,7 +71,7 @@ def _safe_member_name(name: str) -> bool:
     return True
 
 
-def inspect_csv_zip(zip_bytes: bytes) -> list[dict[str, Any]]:
+def inspect_csv_zip(zip_bytes: bytes) -> dict[str, Any]:
     """Validate a ZIP archive and return safe CSV member metadata.
 
     The archive is never extracted to disk. Unsupported members are listed in
@@ -269,10 +269,33 @@ def read_csv_zip_archive(zip_bytes: bytes) -> tuple[pd.DataFrame, pd.DataFrame, 
             }
             candidate_columns = [c for c in frame.columns if c not in excluded]
             numeric_invalid = 0
+            numeric_values: dict[str, np.ndarray] = {}
             for column in candidate_columns:
                 original = frame[column]
                 numeric = pd.to_numeric(original, errors="coerce")
                 numeric_invalid += int((original.notna() & numeric.isna()).sum())
+                numeric_values[str(column).strip().lower()] = numeric.to_numpy(dtype=float, na_value=np.nan)
+
+            time_aliases = {"time", "time (ms)", "time_ms", "time (milliseconds)", "timestamp"}
+            index_aliases = {"sample_index", "sample_id", "sample", "index"}
+            time_key = next((key for key in numeric_values if key in time_aliases), None)
+            index_key = next((key for key in numeric_values if key in index_aliases), None)
+            sequence_key = time_key or index_key
+            non_increasing = 0
+            irregular_steps = 0
+            median_step = np.nan
+            if sequence_key is not None:
+                sequence = numeric_values[sequence_key]
+                sequence = sequence[np.isfinite(sequence)]
+                if len(sequence) > 1:
+                    differences = np.diff(sequence)
+                    non_increasing = int(np.sum(differences <= 0))
+                    positive = differences[differences > 0]
+                    if len(positive):
+                        median_step = float(np.median(positive))
+                        irregular_steps = int(np.sum(
+                            ~np.isclose(positive, median_step, rtol=1e-3, atol=1e-9)
+                        ))
 
             file_frames.append(frame)
             parsed = member["metadata"] or {}
@@ -287,6 +310,9 @@ def read_csv_zip_archive(zip_bytes: bytes) -> tuple[pd.DataFrame, pd.DataFrame, 
                 "القيم المفقودة": missing_cells,
                 "الصفوف المكررة بالكامل": duplicate_rows,
                 "الخلايا غير الرقمية المحتملة": numeric_invalid,
+                "قيم التسلسل غير المتزايدة": non_increasing,
+                "فواصل زمنية/عينات غير منتظمة": irregular_steps,
+                "الفاصل الوسيط (ms أو عينة)": median_step,
                 "الأعمدة المضافة": ", ".join(metadata_added),
             })
 
