@@ -7,6 +7,7 @@ from sklearn.model_selection import GroupShuffleSplit, train_test_split
 
 
 def synthetic_data(n_samples=600, n_classes=3, noise=0.8, random_state=17):
+    """Clearly synthetic data for software demonstrations, never empirical evidence."""
     if n_classes < 2 or n_classes > 8 or n_samples < n_classes * 3:
         raise ValueError("عدد العينات أو الفئات غير صالح.")
     rng = np.random.default_rng(random_state)
@@ -61,9 +62,24 @@ def pnn_predict(X_train, y_train, X_query, sigma, classes=None, prior="متسا�
     return classes[np.argmax(z, axis=1)], probabilities
 
 
+def _contiguous_runs(frame: pd.DataFrame, columns: list[str], order_col: str | None = None):
+    """Yield contiguous runs; do not merge repeated labels from separate events."""
+    if len(frame) == 0:
+        return
+    keys = frame[columns].astype(str).fillna("<NA>").to_numpy()
+    breaks = np.any(keys[1:] != keys[:-1], axis=1)
+    if order_col and order_col in frame:
+        order = pd.to_numeric(frame[order_col], errors="coerce").to_numpy()
+        breaks |= np.diff(order) != 1
+    starts = np.r_[0, np.flatnonzero(breaks) + 1]
+    ends = np.r_[starts[1:], len(frame)]
+    for start, end in zip(starts, ends):
+        yield int(start), int(end)
+
+
 def extract_features(raw, label_col, channel_cols, boundary_cols=(), window=200, step=100,
                      selected=("MAV", "RMS", "WL", "STD"), threshold=0.01):
-    """Extract time-domain features without crossing selected recording boundaries."""
+    """Extract time-domain features without crossing label or recording boundaries."""
     allowed = {"MAV", "RMS", "WL", "STD", "IEMG", "VAR", "ZC", "SSC"}
     if not channel_cols or window < 2 or step < 1 or not selected or set(selected)-allowed:
         raise ValueError("تحقق من القنوات وطول النافذة والخصائص المختارة.")
@@ -72,42 +88,49 @@ def extract_features(raw, label_col, channel_cols, boundary_cols=(), window=200,
     if missing:
         raise ValueError("أعمدة غير موجودة: " + ", ".join(missing))
     frame = raw[required].copy()
+    frame["_source_order"] = np.arange(len(frame), dtype=np.int64)
     for c in channel_cols:
         frame[c] = pd.to_numeric(frame[c], errors="coerce")
-    frame = frame.dropna(subset=required)
+    frame = frame.dropna(subset=required).reset_index(drop=True)
     if frame.empty:
         raise ValueError("لا توجد صفوف صالحة بعد تنظيف القيم المفقودة.")
-    grouping = [label_col, *boundary_cols]
-    grouper = grouping[0] if len(grouping) == 1 else grouping
+    grouping = [label_col, *[c for c in boundary_cols if c != label_col]]
     output = []
-    for keys, group in frame.groupby(grouper, sort=False, dropna=False):
-        if not isinstance(keys, tuple):
-            keys = (keys,)
-        meta = dict(zip(grouping, keys))
-        values = group[channel_cols].to_numpy(float)
-        for start in range(0, len(values)-window+1, step):
+    for run_start, run_end in _contiguous_runs(frame, grouping, "_source_order"):
+        run = frame.iloc[run_start:run_end]
+        seg_values = run[channel_cols].to_numpy(float)
+        meta = {c: run.iloc[0][c] for c in grouping}
+        order_offset = int(run.iloc[0]["_source_order"])
+        for start in range(0, len(seg_values)-window+1, step):
             row = dict(meta)
-            row["window_start"] = start
-            seg = values[start:start+window]
+            row["window_start"] = order_offset + start
+            row["window_end"] = order_offset + start + window
+            segment = seg_values[start:start+window]
             for j, channel in enumerate(channel_cols):
-                x = seg[:, j]
+                x = segment[:, j]
                 dx = np.diff(x)
                 ax = np.abs(x)
-                if "MAV" in selected: row[f"{channel}_MAV"] = float(np.mean(ax))
-                if "RMS" in selected: row[f"{channel}_RMS"] = float(np.sqrt(np.mean(x*x)))
-                if "WL" in selected: row[f"{channel}_WL"] = float(np.sum(np.abs(dx)))
-                if "STD" in selected: row[f"{channel}_STD"] = float(np.std(x))
-                if "IEMG" in selected: row[f"{channel}_IEMG"] = float(np.sum(ax))
-                if "VAR" in selected: row[f"{channel}_VAR"] = float(np.var(x))
+                if "MAV" in selected:
+                    row[f"{channel}_MAV"] = float(np.mean(ax))
+                if "RMS" in selected:
+                    row[f"{channel}_RMS"] = float(np.sqrt(np.mean(x*x)))
+                if "WL" in selected:
+                    row[f"{channel}_WL"] = float(np.sum(np.abs(dx)))
+                if "STD" in selected:
+                    row[f"{channel}_STD"] = float(np.std(x))
+                if "IEMG" in selected:
+                    row[f"{channel}_IEMG"] = float(np.sum(ax))
+                if "VAR" in selected:
+                    row[f"{channel}_VAR"] = float(np.var(x))
                 if "ZC" in selected:
                     row[f"{channel}_ZC"] = int(np.sum((x[:-1]*x[1:] < 0) &
                         (np.maximum(ax[:-1], ax[1:]) >= threshold)))
-                if "SSC" in selected and len(dx) > 1:
+                if "SSC" in selected:
                     row[f"{channel}_SSC"] = int(np.sum((dx[:-1]*dx[1:] < 0) &
                         (np.minimum(np.abs(dx[:-1]), np.abs(dx[1:])) >= threshold)))
             output.append(row)
     if not output:
-        raise ValueError("لم تُنشأ نوافذ؛ قلّل طول النافذة أو تحقق من أطوال التسجيلات.")
+        raise ValueError("لم تُنشأ نوافذ؛ قلّل طول النافذة أو تحقق من أطوال المقاطع المتصلة.")
     return pd.DataFrame(output)
 
 
