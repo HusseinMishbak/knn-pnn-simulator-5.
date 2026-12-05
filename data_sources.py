@@ -34,7 +34,7 @@ def _safe_member_path(name: str) -> bool:
 
 def _infer_filename_metadata(filename: str) -> dict[str, str]:
     """Infer metadata only from an explicit Pn_Gn_label_Rn filename pattern."""
-    stem = PurePosixPath(filename).stem
+    stem = PurePosixPath(filename).stem.strip()
     pattern = re.compile(
         r"^(?P<subject>(?:P|S)\d+)[_-]G(?P<gesture_code>\d+)[_-]"
         r"(?P<gesture_label>.+?)[_-]R(?P<recording>\d+)$",
