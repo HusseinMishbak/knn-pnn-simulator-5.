@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import io
 import json
+import re
 import zipfile
 from datetime import datetime, timezone
 
@@ -319,7 +320,7 @@ if mode in ("NinaPro / MATLAB MAT", "بيانات EMG خاصة / MATLAB MAT"):
                     group_candidates = [n for n in vector_candidates if n != label_name]
                     suggested_groups = [
                         n for n in group_candidates
-                        if any(key in n.lower() for key in ["repetition", "rerepetition", "trial", "record", "session"])
+                        if any(key in n.lower() for key in ["repetition", "rerepetition", "trial", "record", "session", "subject", "participant", "person"])
                     ]
                     label_leaf = label_name.split(".")[-1].lower()
                     preferred_repeat = "rerepetition" if "restimulus" in label_leaf else "repetition" if "stimulus" in label_leaf else None
@@ -341,12 +342,24 @@ if mode in ("NinaPro / MATLAB MAT", "بيانات EMG خاصة / MATLAB MAT"):
                         in {"subject", "subj", "subjectid", "subject_id", "participant", "participant_id"}
                         and np.asarray(value).size == 1
                     ]
+                    filename_subjects_available = all(
+                        re.match(r"(?i)^s(\\d+)[_-]", filename) is not None
+                        for filename, _ in file_payloads
+                    )
+                    subject_options = ["— لا يوجد —", *subject_candidates]
+                    if filename_subjects_available:
+                        subject_options.append("من اسم ملف NinaPro (S<رقم>_...)")
                     subject_variable = st.selectbox(
                         "متغير رقم الشخص (إن وجد)",
-                        ["— لا يوجد —", *subject_candidates],
-                        index=1 if subject_candidates else 0,
+                        subject_options,
+                        index=1 if subject_candidates else (
+                            len(subject_options) - 1 if filename_subjects_available else 0
+                        ),
                     )
-                    subject_variable = None if subject_variable == "— لا يوجد —" else subject_variable
+                    if subject_variable == "من اسم ملف NinaPro (S<رقم>_...)":
+                        subject_variable = "__filename_subject__"
+                    elif subject_variable == "— لا يوجد —":
+                        subject_variable = None
                     channel_indices = st.multiselect(
                         "قنوات sEMG المستخدمة", list(range(n_channels)),
                         default=list(range(n_channels)),
@@ -369,9 +382,15 @@ if mode in ("NinaPro / MATLAB MAT", "بيانات EMG خاصة / MATLAB MAT"):
                                 raise ValueError(f"شكل القنوات غير متطابق في الملف {filename}.")
                             frame_i["source_file"] = filename
                             if subject_variable:
-                                if subject_variable not in file_variables or np.asarray(file_variables[subject_variable]).size != 1:
-                                    raise ValueError(f"متغير الشخص {subject_variable} غير موجود/غير مفرد في {filename}.")
-                                subject_id = str(np.asarray(file_variables[subject_variable]).squeeze().item())
+                                if subject_variable == "__filename_subject__":
+                                    match = re.match(r"(?i)^s(\\d+)[_-]", filename)
+                                    if not match:
+                                        raise ValueError(f"تعذر استخراج رقم الشخص من اسم الملف {filename}.")
+                                    subject_id = match.group(1)
+                                else:
+                                    if subject_variable not in file_variables or np.asarray(file_variables[subject_variable]).size != 1:
+                                        raise ValueError(f"متغير الشخص {subject_variable} غير موجود/غير مفرد في {filename}.")
+                                    subject_id = str(np.asarray(file_variables[subject_variable]).squeeze().item())
                                 frame_i["subject_id"] = subject_id
                                 subjects.append(subject_id)
                             freq_name, freq_value = scalar_mat_value(
