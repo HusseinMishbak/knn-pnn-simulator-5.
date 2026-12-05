@@ -28,8 +28,9 @@ def _minimum_groups_per_class(
     frame: pd.DataFrame,
     label_column: str,
     group_columns: Sequence[str],
+    feature_columns: Sequence[str] = (),
 ) -> int:
-    required = [label_column, *group_columns]
+    required = list(dict.fromkeys([label_column, *feature_columns, *group_columns]))
     clean = frame[required].copy().replace([np.inf, -np.inf], np.nan).dropna()
     if clean.empty:
         return 0
@@ -57,6 +58,7 @@ def recommend_experiment_design(
     group_candidates: Sequence[str] = (),
     preferred_groups: Sequence[str] = (),
     seed: int = 17,
+    feature_columns: Sequence[str] = (),
 ) -> dict:
     """Recommend a feasible train/validation/test strategy without hiding leakage risks.
 
@@ -82,7 +84,10 @@ def recommend_experiment_design(
         base["message"] = "لا توجد مجموعة خصائص جاهزة أو أن عمود الفئة غير متاح."
         return base
 
-    labels = frame[label_column].dropna().astype(str)
+    valid_columns = list(dict.fromkeys([label_column, *feature_columns]))
+    valid_columns = [column for column in valid_columns if column in frame.columns]
+    valid_rows = frame[valid_columns].copy().replace([np.inf, -np.inf], np.nan).dropna()
+    labels = valid_rows[label_column].astype(str)
     class_counts = labels.value_counts()
     base["classes"] = int(class_counts.size)
     base["min_class_windows"] = int(class_counts.min()) if not class_counts.empty else 0
@@ -98,13 +103,8 @@ def recommend_experiment_design(
     ]
 
     candidates: list[list[str]] = []
-    if preferred_groups:
-        preferred = [column for column in preferred_groups if column in available]
-        if preferred:
-            candidates.append(preferred)
-
-    # Prefer subject-independent evaluation when each class is represented
-    # across enough subjects; otherwise try independent recordings/trials.
+    # Subject-independent evaluation is the strongest default when it is
+    # feasible, even when the user previously selected recording identifiers.
     subject_candidates = [
         column for column in available
         if any(token in str(column).lower() for token in _PERSON_TOKENS)
@@ -112,7 +112,15 @@ def recommend_experiment_design(
     recording_candidates = [
         column for column in available if column not in subject_candidates
     ]
-    for column in [*subject_candidates, *recording_candidates]:
+    for column in subject_candidates:
+        candidates.append([column])
+
+    if preferred_groups:
+        preferred = [column for column in preferred_groups if column in available]
+        if preferred and preferred not in candidates:
+            candidates.append(preferred)
+
+    for column in recording_candidates:
         option = [column]
         if option not in candidates:
             candidates.append(option)
@@ -124,7 +132,7 @@ def recommend_experiment_design(
         if not active or signature in seen:
             continue
         seen.add(signature)
-        min_groups = _minimum_groups_per_class(frame, label_column, active)
+        min_groups = _minimum_groups_per_class(frame, label_column, active, feature_columns)
         if min_groups >= 3:
             return {
                 **base,
@@ -140,7 +148,7 @@ def recommend_experiment_design(
 
     if available:
         base["min_groups_per_class"] = max(
-            (_minimum_groups_per_class(frame, label_column, group) for group in candidates),
+            (_minimum_groups_per_class(frame, label_column, group, feature_columns) for group in candidates),
             default=0,
         )
         base["message"] = (
