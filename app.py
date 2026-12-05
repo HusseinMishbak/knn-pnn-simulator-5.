@@ -321,7 +321,7 @@ if mode in ("NinaPro / MATLAB MAT", "بيانات EMG خاصة / MATLAB MAT"):
                     group_candidates = [n for n in vector_candidates if n != label_name]
                     suggested_groups = [
                         n for n in group_candidates
-                        if any(key in n.lower() for key in ["repetition", "rerepetition", "trial", "record", "session", "subject", "participant", "person"])
+                        if any(key in n.lower() for key in ["repetition", "rerepetition", "trial", "record", "session", "subject", "subj", "participant", "person"])
                     ]
                     label_leaf = label_name.split(".")[-1].lower()
                     preferred_repeat = "rerepetition" if "restimulus" in label_leaf else "repetition" if "stimulus" in label_leaf else None
@@ -788,7 +788,7 @@ if feature_frame is not None:
         st.subheader("7. تجارب KNN وPNN")
         person_split_cols = [
             name for name in split_groups
-            if any(token in str(name).lower() for token in ("subject", "participant", "person"))
+            if any(token in str(name).lower() for token in ("subject", "subj", "participant", "person"))
         ]
         if not split_groups:
             split_strategy = "تقسيم طبقي على مستوى النوافذ"
