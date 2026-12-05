@@ -728,7 +728,7 @@ if mode in ("NinaPro / MATLAB MAT", "بيانات EMG خاصة / MATLAB MAT"):
                     key=f"mat_channels_{upload_token[:12]}",
                 )
 
-                if channel_indices and (label_source == "متغير فئة داخل MAT" or labels_complete):
+                if channel_indices and (label_name is not None or labels_complete):
                     frames = []
                     subjects = []
                     frequencies = []
