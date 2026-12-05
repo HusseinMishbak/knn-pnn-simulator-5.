@@ -359,10 +359,11 @@ elif mode == "CSV بإشارات EMG خام":
             identifiers = [c for c in raw.columns if c != label_col]
             candidates = raw.select_dtypes(include=np.number).columns.tolist()
             likely_ids = [c for c in identifiers if any(k in c.lower() for k in ["subject", "participant", "person", "record", "session", "trial", "rep", "sample", "time", "index"])]
-            suggested_channels = [c for c in candidates if c != label_col and c not in likely_ids]
+            channel_candidates = [c for c in candidates if c != label_col]
+            suggested_channels = [c for c in channel_candidates if c not in likely_ids]
             channels = st.multiselect(
                 "قنوات EMG الرقمية",
-                candidates,
+                channel_candidates,
                 default=suggested_channels,
             )
             segment_cols = st.multiselect(
@@ -558,7 +559,11 @@ if raw_frame is not None:
             for key in ("saved_features", "saved_experiment", "saved_figures", "saved_report_payload"):
                 st.session_state.pop(key, None)
             st.session_state["extraction_config_token"] = extraction_config_token
-        if st.button("استخراج خصائص النوافذ", type="primary"):
+        processing_required = apply_bandpass or notch_choice != "بدون"
+        processing_ready = st.session_state.get("processing_token") == file_token
+        if processing_required and not processing_ready:
+            st.warning("فعّل المعالجة أولًا بزر تطبيق إعدادات المعالجة قبل استخراج الخصائص.")
+        if st.button("استخراج خصائص النوافذ", type="primary", disabled=processing_required and not processing_ready):
             try:
                 active = st.session_state.get("processed_raw", raw_frame).copy()
                 step = max(1, int(round(window * (1 - overlap/100))))
@@ -598,6 +603,14 @@ if feature_frame is not None:
     if mode == "CSV بخصائص مستخرجة":
         label_col = label_col or st.session_state.get("csv_feature_label")
     numeric_cols = feature_frame.select_dtypes(include=np.number).columns.tolist()
+    if mode == "CSV بخصائص مستخرجة":
+        metadata_options = [c for c in feature_frame.columns if c != label_col]
+        metadata_cols = st.multiselect(
+            "أعمدة تعريفية لا تدخل في تدريب النموذج",
+            metadata_options,
+            default=[c for c in metadata_options if c in metadata_cols],
+            help="حدد أعمدة الشخص أو التسجيل أو التكرار أو الوقت قبل اختيار الخصائص الرقمية.",
+        )
     excluded = [label_col, "sample_index", "window_start", "window_end", *split_groups, *metadata_cols]
     candidate_features = [c for c in numeric_cols if c not in excluded]
     if not candidate_features:
