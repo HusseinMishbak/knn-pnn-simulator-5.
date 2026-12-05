@@ -4,6 +4,7 @@ from __future__ import annotations
 import numpy as np
 import pandas as pd
 from sklearn.model_selection import StratifiedGroupKFold
+from sklearn.metrics import confusion_matrix
 
 from experiments import run_experiment, _metrics, _per_class
 from core import pnn_predict
@@ -104,12 +105,8 @@ def _run_fixed_parameter_experiment(
         "PNN": _per_class(y_test, pnn_pred, class_ids, class_names),
     }
     confusions = {
-        "KNN": __import__("sklearn.metrics", fromlist=["confusion_matrix"]).confusion_matrix(
-            y_test, knn_pred, labels=class_ids
-        ).tolist(),
-        "PNN": __import__("sklearn.metrics", fromlist=["confusion_matrix"]).confusion_matrix(
-            y_test, pnn_pred, labels=class_ids
-        ).tolist(),
+        "KNN": confusion_matrix(y_test, knn_pred, labels=class_ids).tolist(),
+        "PNN": confusion_matrix(y_test, pnn_pred, labels=class_ids).tolist(),
     }
     predictions = pd.DataFrame({
         "true_label": encoder.inverse_transform(y_test),
