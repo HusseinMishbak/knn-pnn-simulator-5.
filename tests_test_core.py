@@ -400,5 +400,48 @@ class CoreTests(unittest.TestCase):
             self.assertGreater(fold["validation_windows"], 0)
 
 
+    def test_cross_subject_loso_supports_one_recording_per_class_with_manual_params(self):
+        rng = np.random.default_rng(2028)
+        rows = []
+        centers = {
+            "Resting": np.array([0.0, 0.0, 0.2]),
+            "Fist": np.array([2.0, 1.5, 2.2]),
+        }
+        for subject in ("P1", "P2"):
+            for gesture, center in centers.items():
+                recording_id = f"{subject}_{gesture}_R01"
+                for _ in range(20):
+                    values = center + rng.normal(0, 0.12, 3)
+                    rows.append({
+                        "subject_id": subject,
+                        "recording_id": recording_id,
+                        "gesture_label": gesture,
+                        "f1": values[0],
+                        "f2": values[1],
+                        "f3": values[2],
+                    })
+        frame = pd.DataFrame(rows)
+        result = run_cross_subject_evaluation(
+            frame, ["f1", "f2", "f3"], "gesture_label",
+            "subject_id", ["recording_id"], validation_size=.2,
+            auto_tune=False, knn_k=3, pnn_sigma=.5, seed=51,
+        )
+        self.assertEqual(len(result["folds"]), 2)
+        for fold in result["folds"]:
+            self.assertEqual(fold["validation_windows"], 0)
+            self.assertEqual(fold["validation_folds"], 0)
+            self.assertEqual(fold["validation_strategy"], "manual parameters; no validation split")
+            self.assertEqual(fold["train_windows"], 40)
+            self.assertEqual(set(fold["test_metrics"]), {"KNN", "PNN"})
+        self.assertEqual(len(result["predictions"]), len(frame))
+
+        with self.assertRaisesRegex(ValueError, "اختر «قيم يدوية»"):
+            run_cross_subject_evaluation(
+                frame, ["f1", "f2", "f3"], "gesture_label",
+                "subject_id", ["recording_id"], validation_size=.2,
+                auto_tune=True, seed=51,
+            )
+
+
 if __name__ == "__main__":
     unittest.main()
