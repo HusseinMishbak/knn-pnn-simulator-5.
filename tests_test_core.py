@@ -51,9 +51,11 @@ class CoreTests(unittest.TestCase):
         })
         features = extract_features(
             frame, "label", ["ch1"], [], 4, 4,
-            ["MAD", "ZC"], threshold=0.0
+            ["MAD", "STD", "VAR", "ZC"], threshold=0.0
         )
         self.assertAlmostEqual(features.loc[0, "ch1_MAD"], 1.0)
+        self.assertAlmostEqual(features.loc[0, "ch1_VAR"], 5.0 / 3.0)
+        self.assertAlmostEqual(features.loc[0, "ch1_STD"], np.sqrt(5.0 / 3.0))
 
     def test_group_split_no_subject_overlap(self):
         df = synthetic_data(600, 3, .7, 9)
