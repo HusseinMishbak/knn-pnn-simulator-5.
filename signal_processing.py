@@ -63,7 +63,8 @@ def preprocess_emg(
             skipped += 1
             continue
         for col in channel_cols:
-            values = pd.to_numeric(result.loc[span, col], errors="coerce").to_numpy(float)
+            col_index = result.columns.get_loc(col)
+            values = pd.to_numeric(result.iloc[span, col_index], errors="coerce").to_numpy(float)
             if not np.isfinite(values).all():
                 raise ValueError(f"توجد قيم غير رقمية أو غير منتهية في القناة {col}.")
             filtered = values.copy()
@@ -73,7 +74,7 @@ def preprocess_emg(
                 if notch is not None:
                     b, a = notch
                     filtered = filtfilt(b, a, filtered)
-                result.loc[span, col] = filtered
+                result.iloc[span, col_index] = filtered
             except ValueError:
                 skipped += 1
                 continue
