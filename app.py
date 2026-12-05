@@ -23,6 +23,7 @@ from advanced_evaluation import run_cross_subject_evaluation
 from data_sources import load_zip_csv_dataset, clean_raw_dataset, audit_raw_dataset
 from reporting import build_thesis_reports
 from experiment_design import recommend_experiment_design
+from complete_workflow import run_complete_experiment
 from gesture_labels import infer_recording_gesture
 from signal_processing import preprocess_emg
 
@@ -1138,6 +1139,7 @@ if file_token and st.session_state.get("dataset_token") != file_token:
     for key in ("saved_features", "saved_experiment", "saved_cross_subject_experiment",
                 "saved_figures", "saved_report_payload", "experiment_token", "cross_experiment_token",
                 "experiment_split_groups", "auto_experiment_design", "auto_experiment_design_applied",
+                "complete_workflow_result", "complete_workflow_signature",
                 "processed_raw", "processing_token", "preprocessing_meta",
                 "cleaned_raw", "cleaning_log", "cleaning_config_token"):
         st.session_state.pop(key, None)
@@ -1284,7 +1286,8 @@ if raw_frame is not None:
             for key in ("processed_raw", "saved_features", "saved_experiment",
                         "saved_cross_subject_experiment", "saved_figures",
                         "saved_report_payload", "preprocessing_meta", "processing_token",
-                        "extraction_config_token"):
+                        "extraction_config_token", "complete_workflow_result",
+                        "complete_workflow_signature"):
                 st.session_state.pop(key, None)
             preprocessing_info.update({
                 "sampling_rate_hz": None, "bandpass_hz": None, "notch_hz": None,
@@ -1351,9 +1354,160 @@ if raw_frame is not None:
         )
         if st.session_state.get("extraction_config_token") != extraction_config_token:
             for key in ("saved_features", "saved_experiment", "saved_cross_subject_experiment",
-                        "saved_figures", "saved_report_payload"):
+                        "saved_figures", "saved_report_payload", "complete_workflow_result",
+                        "complete_workflow_signature"):
                 st.session_state.pop(key, None)
             st.session_state["extraction_config_token"] = extraction_config_token
+        with st.expander("تنفيذ التجربة كاملة تلقائيًا", expanded=False):
+            st.write(
+                "ينفذ المختبر إعداد البيانات، وفحص الجودة، والمعالجة الآمنة عند توفر تردد أخذ العينات، "
+                "واستخراج الخصائص، واختيار التقسيم المستقل، وضبط KNN وPNN، ثم يحسب نتائج الاختبار النهائي."
+            )
+            st.caption(
+                "تُحفظ كل خطوات التشغيل في سجل التجربة. لا يُطبق Notch تلقائيًا، "
+                "ولا تُحذف الصفوف المفقودة أو المتطابقة. تُستخدم نافذة مستهدفة مدتها 200 ms "
+                "وتداخل 50%، مع احترام حدود التسجيلات."
+            )
+            complete_rate = float(filter_rate) if float(filter_rate) > 0 else (
+                float(preprocessing_info.get("sampling_rate_hz") or 0.0)
+            )
+            identifier_tokens = (
+                "subject", "subj", "participant", "person", "recording",
+                "record", "trial", "repetition", "rerepetition", "session",
+                "source_file", "archive_member",
+            )
+            complete_identifiers = [
+                column for column in dict.fromkeys([
+                    *split_groups, *segment_cols, *metadata_cols, *raw_frame.columns
+                ])
+                if column in raw_frame.columns
+                and column != label_col
+                and any(token in str(column).lower() for token in identifier_tokens)
+                and not any(token in str(column).lower() for token in (
+                    "gesture", "label", "class", "code"
+                ))
+            ]
+            complete_boundaries = list(complete_identifiers)
+            can_run_complete = bool(
+                label_col in raw_frame.columns
+                and channels
+                and selected_features
+                and not raw_frame.empty
+            )
+            if st.button(
+                "تشغيل التحليل الكامل وإصدار النتائج",
+                key="run_complete_workflow",
+                type="primary",
+                disabled=not can_run_complete,
+                help="يشغّل المسار الكامل تلقائيًا، مع إبقاء الاختبار النهائي منفصلًا عن ضبط المعلمات.",
+            ):
+                try:
+                    complete_result = run_complete_experiment(
+                        raw_frame=raw_frame,
+                        label_column=label_col,
+                        channel_columns=channels,
+                        boundary_columns=complete_boundaries,
+                        group_candidates=complete_identifiers,
+                        dataset_info=dataset_info,
+                        sampling_rate_hz=complete_rate or None,
+                        seed=int(seed),
+                        selected_features=selected_features,
+                        test_size=float(test_size),
+                        validation_size=float(val_size),
+                        auto_tune=(tuning_mode == "بحث تلقائي باستخدام Validation"),
+                        knn_k=int(manual_k),
+                        pnn_sigma=float(manual_sigma),
+                        pnn_prior=pnn_prior,
+                    )
+                    complete_experiment = complete_result["experiment"]
+                    complete_features = complete_result["features"]
+                    complete_label = complete_result["label_column"]
+                    complete_model_features = complete_result["model_feature_columns"]
+                    complete_groups = complete_result["split_groups"]
+                    complete_metadata = list(dict.fromkeys([
+                        *complete_result["boundary_columns"], *complete_groups
+                    ]))
+                    complete_figures = build_figures(
+                        complete_result["processed_raw"],
+                        complete_features,
+                        complete_label,
+                        complete_model_features,
+                        complete_experiment,
+                        complete_result["channels"],
+                        complete_rate,
+                    )
+                    complete_payload = make_report_payload(
+                        complete_result["dataset"],
+                        complete_result["preprocessing"],
+                        complete_result["split_counts"],
+                        complete_result["split_strategy"],
+                        complete_model_features,
+                        int(seed),
+                        complete_experiment,
+                    )
+
+                    st.session_state["saved_features"] = complete_features
+                    st.session_state["features_label"] = complete_label
+                    st.session_state["features_split_groups"] = list(complete_groups)
+                    st.session_state["experiment_split_groups"] = list(complete_groups)
+                    st.session_state["features_metadata_cols"] = complete_metadata
+                    st.session_state["features_source_name"] = dataset_info.get("name")
+                    st.session_state["saved_experiment"] = complete_experiment
+                    st.session_state["saved_figures"] = complete_figures
+                    st.session_state["saved_report_payload"] = complete_payload
+                    st.session_state["complete_workflow_result"] = complete_result
+                    st.session_state["complete_workflow_signature"] = {
+                        "file_token": file_token,
+                        "label": complete_label,
+                        "channels": tuple(complete_result["channels"]),
+                        "model_features": tuple(complete_model_features),
+                        "split_groups": tuple(complete_groups),
+                        "test_size": float(test_size),
+                        "validation_size": float(val_size),
+                        "seed": int(seed),
+                        "auto_tune": bool(complete_experiment["parameters"]["auto_tune"]),
+                        "knn_k": int(complete_experiment["parameters"]["knn_k"]),
+                        "pnn_sigma": float(complete_experiment["parameters"]["pnn_sigma"]),
+                        "pnn_prior": complete_experiment["parameters"]["pnn_prior"],
+                    }
+                    st.session_state["processed_raw"] = complete_result["processed_raw"]
+                    st.session_state["processing_token"] = file_token
+                    st.session_state["preprocessing_meta"] = dict(complete_result["preprocessing"])
+                    preprocessing_info.update(complete_result["preprocessing"])
+                    dataset_info.update(complete_result["dataset"])
+                    st.success(
+                        f"اكتملت التجربة: {len(complete_features):,} نافذة خصائص، "
+                        f"{len(complete_result['split_groups'])} معرّف/معرّفات فصل، "
+                        "مع ضبط النماذج على Validation والاختبار النهائي المنفصل."
+                    )
+                except Exception as exc:
+                    for key in (
+                        "complete_workflow_result", "complete_workflow_signature",
+                        "saved_experiment", "saved_figures", "saved_report_payload",
+                    ):
+                        st.session_state.pop(key, None)
+                    st.error(f"تعذر إكمال مسار التجربة التلقائي: {exc}")
+
+            complete_preview = st.session_state.get("complete_workflow_result")
+            if (
+                complete_preview is not None
+                and st.session_state.get("complete_workflow_signature", {}).get("file_token") == file_token
+            ):
+                st.markdown("**ملخص آخر تشغيل كامل**")
+                p1, p2, p3, p4 = st.columns(4)
+                p1.metric("نوافذ الخصائص", f"{len(complete_preview['features']):,}")
+                p2.metric("التدريب", f"{complete_preview['split_counts']['train']:,}")
+                p3.metric("التحقق", f"{complete_preview['split_counts']['validation']:,}")
+                p4.metric("الاختبار", f"{complete_preview['split_counts']['test']:,}")
+                st.caption(
+                    f"التقسيم: {complete_preview['split_strategy']} · "
+                    f"الفئات: {', '.join(complete_preview['experiment']['classes'])}"
+                )
+                with st.expander("ملاحظات المعالجة والتصميم التلقائي"):
+                    st.write(complete_preview["processing_notes"])
+                    st.json(complete_preview["experiment_design"], expanded=False)
+                    st.json(complete_preview["cleaning_log"], expanded=False)
+
         processing_required = apply_bandpass or notch_choice != "بدون"
         processing_ready = st.session_state.get("processing_token") == file_token
         if processing_required and not processing_ready:
@@ -1743,27 +1897,54 @@ if feature_frame is not None:
                 file_token, tuple(selected_model_features), label_col, tuple(split_groups),
                 test_size, val_size, seed, tuning_mode, manual_k, manual_sigma, pnn_prior,
             )
+            complete_saved = st.session_state.get("complete_workflow_result")
+            complete_signature = st.session_state.get("complete_workflow_signature") or {}
+            complete_active = bool(
+                complete_saved is not None
+                and complete_signature.get("file_token") == file_token
+                and complete_signature.get("label") == label_col
+                and tuple(complete_signature.get("channels", ())) == tuple(channels)
+                and tuple(complete_signature.get("model_features", ())) == tuple(selected_model_features)
+                and tuple(complete_signature.get("split_groups", ())) == tuple(split_groups)
+                and abs(float(complete_signature.get("test_size", -1)) - float(test_size)) < 1e-9
+                and abs(float(complete_signature.get("validation_size", -1)) - float(val_size)) < 1e-9
+                and int(complete_signature.get("seed", -1)) == int(seed)
+                and bool(complete_signature.get("auto_tune")) == (tuning_mode == "بحث تلقائي باستخدام Validation")
+                and int(complete_signature.get("knn_k", -1)) == int(manual_k)
+                and abs(float(complete_signature.get("pnn_sigma", -1)) - float(manual_sigma)) < 1e-9
+                and complete_signature.get("pnn_prior") == pnn_prior
+                and feature_frame.equals(complete_saved["features"])
+            )
             if st.session_state.get("experiment_token") != experiment_key:
-                st.session_state.pop("saved_experiment", None)
-                st.session_state.pop("saved_figures", None)
-                st.session_state.pop("saved_report_payload", None)
+                if not complete_active:
+                    st.session_state.pop("saved_experiment", None)
+                    st.session_state.pop("saved_figures", None)
+                    st.session_state.pop("saved_report_payload", None)
                 st.session_state["experiment_token"] = experiment_key
             try:
-                train_df, val_df, test_df = split_data(
-                    feature_frame, selected_model_features, label_col, split_groups,
-                    float(test_size), float(val_size), int(seed),
-                )
-                counts = {
-                    "train": len(train_df),
-                    "validation": len(val_df),
-                    "test": len(test_df),
-                }
+                if complete_active:
+                    train_df = complete_saved["train"]
+                    val_df = complete_saved["validation"]
+                    test_df = complete_saved["test"]
+                    counts = dict(complete_saved["split_counts"])
+                    split_strategy = complete_saved["split_strategy"]
+                    st.info("تعرض هذه الصفحة نتائج مسار التشغيل الكامل المحسوبة بالفعل؛ لم يُعد تشغيل الاختبار على البيانات نفسها.")
+                else:
+                    train_df, val_df, test_df = split_data(
+                        feature_frame, selected_model_features, label_col, split_groups,
+                        float(test_size), float(val_size), int(seed),
+                    )
+                    counts = {
+                        "train": len(train_df),
+                        "validation": len(val_df),
+                        "test": len(test_df),
+                    }
                 st.write(
                     f"Training: **{len(train_df):,}** · Validation: **{len(val_df):,}** · "
                     f"Test: **{len(test_df):,}**"
                 )
                 st.caption("يُختار K وσ من Validation فقط، ثم يُقيّم الإعداد المختار على Test مرة واحدة.")
-                if st.button("تنفيذ التجربة وتقييم الاختبار النهائي", type="primary"):
+                if not complete_active and st.button("تنفيذ التجربة وتقييم الاختبار النهائي", type="primary"):
                     result = run_experiment(
                         train_df, val_df, test_df, selected_model_features, label_col,
                         manual_k, manual_sigma, pnn_prior,
