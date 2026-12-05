@@ -943,7 +943,39 @@ if raw_frame is not None:
             if "cleaning_log" in st.session_state:
                 dataset_info["cleaning_log"] = st.session_state["cleaning_log"]
 
+        if "cleaning_log" in st.session_state and "trimmed column-name whitespace" in st.session_state["cleaning_log"].get("operations", []):
+            label_col = str(label_col).replace("\ufeff", "").strip()
+            channels = [str(c).replace("\ufeff", "").strip() for c in channels]
+            segment_cols = [str(c).replace("\ufeff", "").strip() for c in segment_cols]
+            split_groups = [str(c).replace("\ufeff", "").strip() for c in split_groups]
+            metadata_cols = [str(c).replace("\ufeff", "").strip() for c in metadata_cols]
+
         raw_frame[label_col] = raw_frame[label_col].astype(str)
+        with st.expander("تقرير فحص جودة البيانات", expanded=mode == "ملف مضغوط ZIP — مجموعة تسجيلات"):
+            try:
+                quality_report = audit_raw_dataset(raw_frame, channels, label_col)
+                qa1, qa2, qa3, qa4 = st.columns(4)
+                qa1.metric("عدد الصفوف", f"{quality_report['rows']:,}")
+                qa2.metric("الصفوف المتطابقة", f"{quality_report['exact_duplicate_rows']:,}")
+                qa3.metric("تسميات مفقودة", f"{quality_report['missing_labels']:,}")
+                qa4.metric(
+                    "قيم قنوات مفقودة/غير رقمية",
+                    f"{sum(quality_report['missing_channel_values'].values()):,}",
+                )
+                st.dataframe(
+                    pd.DataFrame([
+                        {"القناة": channel, "قيم مفقودة أو غير رقمية": count}
+                        for channel, count in quality_report["missing_channel_values"].items()
+                    ]),
+                    use_container_width=True,
+                    hide_index=True,
+                )
+                st.caption(
+                    "هذا تقرير فحص فقط. لا تُحذف القيم أو الصفوف تلقائيًا؛ اختر قواعد التنظيف صراحةً أعلاه."
+                )
+            except Exception as audit_exc:
+                st.warning(f"تعذر إنشاء تقرير الجودة: {audit_exc}")
+
         all_labels = sorted(raw_frame[label_col].dropna().unique().tolist())
         excluded_labels = st.multiselect("فئات لا تريد إدراجها في التدريب (اختياري)", all_labels, default=[])
         if excluded_labels:
@@ -1131,7 +1163,17 @@ if feature_frame is not None:
             c for c in feature_frame.columns
             if any(token in str(c).lower() for token in ("recording_uid", "source_file", "recording", "record", "trial", "repetition", "rerepetition", "session"))
         ]
-        if "recording_uid" in recording_options_detected:
+        if dataset_info.get("kind") == "ZIP collection of raw CSV recordings":
+            archive_single_file = len(dataset_info.get("archive_files", [])) == 1
+            if archive_single_file and "recording_id" in recording_options_detected:
+                recording_options_detected = ["recording_id"] + [
+                    c for c in recording_options_detected if c != "recording_id"
+                ]
+            elif "source_file" in recording_options_detected:
+                recording_options_detected = ["source_file"] + [
+                    c for c in recording_options_detected if c != "source_file"
+                ]
+        elif "recording_uid" in recording_options_detected:
             recording_options_detected = ["recording_uid"] + [
                 c for c in recording_options_detected if c != "recording_uid"
             ]
