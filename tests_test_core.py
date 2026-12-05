@@ -53,6 +53,21 @@ class CoreTests(unittest.TestCase):
         self.assertEqual(set(tr.label), set(va.label))
         self.assertEqual(set(tr.label), set(te.label))
 
+
+    def test_subject_split_takes_precedence_over_recording_ids(self):
+        df = synthetic_data(600, 3, .7, 9)
+        df["recording_id"] = [
+            f"{subject}_R{index % 2}"
+            for index, subject in enumerate(df["subject_id"])
+        ]
+        tr, va, te = split_data(
+            df, ["MAV_demo", "RMS_demo", "WL_demo"], "label",
+            ["subject_id", "recording_id"], .2, .2, 9
+        )
+        self.assertFalse(set(tr.subject_id) & set(va.subject_id))
+        self.assertFalse(set(tr.subject_id) & set(te.subject_id))
+        self.assertFalse(set(va.subject_id) & set(te.subject_id))
+
     def test_row_split_retains_all_rows(self):
         df = synthetic_data(300, 3, .8, 4)
         tr, va, te = split_data(df, ["MAV_demo", "RMS_demo", "WL_demo"], "label",
