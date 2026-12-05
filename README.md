@@ -8,7 +8,7 @@ A Streamlit research/teaching application for surface electromyography (sEMG) ge
 
 - MATLAB MAT ingestion for common MAT files and straightforward numeric datasets in MATLAB v7.3/HDF5 files.
 - User selection of signal matrix, aligned gesture-label vector, repetition/recording identifiers, and EMG channels.
-- Raw EMG CSV and precomputed-feature CSV workflows.
+- Raw EMG CSV, precomputed-feature CSV, and ZIP archives containing multiple raw-recording CSV files.
 - Optional Butterworth band-pass and notch filtering when the true sampling rate is supplied.
 - Per-channel MAV, RMS, WL, STD, MAD, IEMG, VAR, ZC, and SSC features.
 - Contiguous event/recording-aware window extraction.
@@ -45,6 +45,27 @@ Select the signal matrix, aligned label vector, recording/subject metadata, and 
 ### Raw EMG CSV
 
 One row per time sample, a gesture-label column, numeric EMG channel columns, and optional subject/recording/repetition/trial identifiers. Keep rows in time order within each recording.
+
+### ZIP archive — multiple raw recordings
+
+Select **ZIP archive — recording collection** and upload an archive containing raw EMG CSV files. Prefer one CSV per independent recording. Example filenames:
+
+- P1_G1_Resting_R01.csv
+- P1_G2_Fist_R02.csv
+- P2_G1_Resting_R16.csv
+
+The intake workflow:
+
+1. Validates the archive, size and member-count limits, and rejects unsafe paths, symbolic links, and unusual compression ratios.
+2. Reads CSV members in memory; it does not extract files into a public or shared folder.
+3. Trims column-name whitespace and removes fully empty rows, recording the count in each file's manifest.
+4. Compares column schemas and displays a manifest of filenames, rows, columns, and schema differences.
+5. Infers subject_id, gesture_code, gesture_label, and recording_id from the documented filename pattern only when fields are absent. Existing explicit values are preserved.
+6. Combines the recordings while retaining source-file and recording boundaries, then shows a data-quality report before feature extraction.
+
+**Cleaning is reviewable:** common channel/time columns are converted to numeric values; non-numeric text becomes visible missing data. Users may opt in to removing fully duplicated rows or rows with missing labels/channel values. These options are off by default. The application does not silently impute values, interpolate signals, or denoise data.
+
+This source currently accepts **CSV files inside ZIP archives**. For MATLAB MAT-only archives, use the existing MAT upload workflow; MAT parsing from inside ZIP is not enabled in this version.
 
 ### Precomputed feature CSV
 
