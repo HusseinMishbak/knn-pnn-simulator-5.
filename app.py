@@ -1140,7 +1140,8 @@ if file_token and st.session_state.get("dataset_token") != file_token:
                 "saved_figures", "saved_report_payload", "experiment_token", "cross_experiment_token",
                 "experiment_split_groups", "auto_experiment_design", "auto_experiment_design_applied",
                 "complete_workflow_result", "complete_workflow_signature",
-                "processed_raw", "processing_token", "preprocessing_meta",
+                "features_label", "features_split_groups", "features_metadata_cols",
+                "features_source_name", "processed_raw", "processing_token", "preprocessing_meta",
                 "cleaned_raw", "cleaning_log", "cleaning_config_token"):
         st.session_state.pop(key, None)
     st.session_state["dataset_token"] = file_token
