@@ -1,338 +1,835 @@
 from __future__ import annotations
 
 import io
+import json
+import zipfile
+from datetime import datetime, timezone
+
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 import streamlit as st
-from sklearn.metrics import accuracy_score, balanced_accuracy_score, confusion_matrix, f1_score, ConfusionMatrixDisplay
-from sklearn.neighbors import KNeighborsClassifier
-from sklearn.preprocessing import LabelEncoder, StandardScaler
+from sklearn.metrics import ConfusionMatrixDisplay, auc, roc_curve
+from sklearn.preprocessing import label_binarize
 
-from core import synthetic_data, pnn_predict, extract_features, split_data
+from core import extract_features, split_data, synthetic_data
+from data_io import aligned_vector_variables, build_emg_frame, load_mat_variables, orient_signal_matrix, sha256_bytes
+from experiments import run_experiment
+from reporting import build_thesis_reports
+from signal_processing import preprocess_emg
 
-st.set_page_config(page_title="مختبر KNN وPNN لإشارات sEMG", page_icon="🧪", layout="wide")
+st.set_page_config(
+    page_title="sEMG Scientific Lab | مختبر sEMG العلمي",
+    page_icon="🧪",
+    layout="wide",
+)
 st.markdown("""
 <style>
 html, body, [class*="css"], .stApp { direction: rtl; text-align: right; }
 [data-testid="stSidebar"] * { text-align: right; }
 [data-testid="stMetricValue"] { direction: ltr; text-align: right; }
 code, pre { direction: ltr; text-align: left; }
-.block-container { padding-top: 1.5rem; }
+.block-container { padding-top: 1.2rem; max-width: 1500px; }
 </style>
 """, unsafe_allow_html=True)
 
-st.title("🧪 مختبر التعرّف على إيماءات اليد باستخدام KNN وPNN")
-st.write("بيئة تعليمية لتجربة تصنيف إيماءات اليد باستخدام خصائص إشارات العضلات السطحية (sEMG).")
-st.warning("البيانات الافتراضية والملف التجريبي بيانات مصطنعة للتعلّم واختبار الواجهة فقط، وليست قياسات sEMG حقيقية.")
 
-def csv_bytes(df):
-    return df.to_csv(index=False).encode("utf-8-sig")
+@st.cache_data(show_spinner=False)
+def cached_load_mat(file_bytes: bytes):
+    return load_mat_variables(file_bytes)
 
-def metrics(y, pred):
+
+def png_bytes(fig) -> bytes:
+    buffer = io.BytesIO()
+    fig.savefig(buffer, format="png", dpi=300, bbox_inches="tight")
+    plt.close(fig)
+    return buffer.getvalue()
+
+
+def add_figure(items, name, en, ar, fig):
+    items.append({"name": name, "caption_en": en, "caption_ar": ar, "png": png_bytes(fig)})
+
+
+def build_figures(raw_frame, feature_frame, label_col, features, experiment, channels, sample_rate):
+    items = []
+    counts = feature_frame[label_col].astype(str).value_counts().sort_index()
+    fig, ax = plt.subplots(figsize=(8, 4))
+    counts.plot(kind="bar", ax=ax)
+    ax.set_title("Number of feature windows per gesture class")
+    ax.set_xlabel("Gesture class")
+    ax.set_ylabel("Windows")
+    ax.tick_params(axis="x", labelrotation=35)
+    fig.tight_layout()
+    add_figure(items, "class_distribution", "Figure: Number of windows by gesture class.",
+               "الشكل: عدد النوافذ في كل فئة من فئات الإيماءات.", fig)
+
+    numeric_features = [c for c in features if c in feature_frame.columns]
+    if len(numeric_features) >= 2:
+        corr_features = numeric_features[:20]
+        corr = feature_frame[corr_features].corr(numeric_only=True)
+        fig, ax = plt.subplots(figsize=(max(7, len(corr_features)*.45), max(6, len(corr_features)*.4)))
+        image = ax.imshow(corr.to_numpy(), aspect="auto", interpolation="nearest", vmin=-1, vmax=1)
+        ax.set_xticks(range(len(corr_features)), corr_features, rotation=75, ha="right")
+        ax.set_yticks(range(len(corr_features)), corr_features)
+        ax.set_title("Feature correlation matrix")
+        fig.colorbar(image, ax=ax, label="Pearson correlation")
+        fig.tight_layout()
+        add_figure(items, "feature_correlation", "Figure: Pearson correlation between the first selected features.",
+                   "الشكل: مصفوفة ارتباط بيرسون بين الخصائص المختارة الأولى.", fig)
+
+    if channels and raw_frame is not None and len(raw_frame):
+        channel = channels[0]
+        if channel in raw_frame.columns:
+            signal = pd.to_numeric(raw_frame[channel], errors="coerce").dropna().to_numpy(float)
+            if len(signal):
+                limit = min(len(signal), 10000)
+                time_axis = np.arange(limit) / sample_rate if sample_rate and sample_rate > 0 else np.arange(limit)
+                fig, ax = plt.subplots(figsize=(10, 3.5))
+                ax.plot(time_axis, signal[:limit], linewidth=.7)
+                ax.set_title(f"Raw / preprocessed EMG signal — {channel}")
+                ax.set_xlabel("Time (s)" if sample_rate and sample_rate > 0 else "Sample index")
+                ax.set_ylabel("Amplitude (source units)")
+                fig.tight_layout()
+                add_figure(items, "signal_trace", f"Figure: First {limit} samples of channel {channel}.",
+                           f"الشكل: أول {limit} عينة من القناة {channel}.", fig)
+
+    if numeric_features:
+        chosen = numeric_features[0]
+        class_values = feature_frame[label_col].astype(str)
+        names = sorted(class_values.unique())
+        groups = [feature_frame.loc[class_values == c, chosen].dropna().to_numpy() for c in names]
+        fig, ax = plt.subplots(figsize=(9, 4))
+        ax.boxplot(groups, labels=names, showfliers=False)
+        ax.set_title(f"Distribution of {chosen} across gesture classes")
+        ax.set_xlabel("Gesture class")
+        ax.set_ylabel(chosen)
+        ax.tick_params(axis="x", labelrotation=35)
+        fig.tight_layout()
+        add_figure(items, "feature_boxplot", f"Figure: Distribution of {chosen} by class.",
+                   f"الشكل: توزيع الخاصية {chosen} حسب الفئة.", fig)
+
+    classes = experiment["classes"]
+    for model in ("KNN", "PNN"):
+        matrix = np.asarray(experiment["confusion_matrices"][model], dtype=int)
+        fig, ax = plt.subplots(figsize=(max(6, len(classes)*.65), max(5, len(classes)*.55)))
+        display = ConfusionMatrixDisplay(matrix, display_labels=classes)
+        display.plot(ax=ax, colorbar=False, cmap="Blues", values_format="d", xticks_rotation=40)
+        ax.set_title(f"{model} — final test confusion matrix")
+        ax.set_xlabel("Predicted class")
+        ax.set_ylabel("True class")
+        fig.tight_layout()
+        add_figure(items, f"confusion_{model.lower()}",
+                   f"Figure: {model} confusion matrix on the held-out test partition.",
+                   f"الشكل: مصفوفة الالتباس لنموذج {model} على قسم الاختبار المنفصل.", fig)
+
+    metrics = experiment["test_metrics"]
+    metric_names = ["Accuracy", "Macro-F1", "Balanced accuracy"]
+    x = np.arange(len(metric_names))
+    width = .34
+    fig, ax = plt.subplots(figsize=(8, 4))
+    ax.bar(x - width/2, [metrics["KNN"][m] for m in metric_names], width, label="KNN")
+    ax.bar(x + width/2, [metrics["PNN"][m] for m in metric_names], width, label="PNN")
+    ax.set_xticks(x, metric_names)
+    ax.set_ylim(0, 1)
+    ax.set_ylabel("Score")
+    ax.set_title("KNN vs PNN — final test metrics")
+    ax.legend()
+    fig.tight_layout()
+    add_figure(items, "model_metrics", "Figure: KNN and PNN comparison on the final test partition.",
+               "الشكل: مقارنة KNN وPNN على قسم الاختبار النهائي.", fig)
+
+    y_true = np.asarray(experiment["y_test_encoded"], dtype=int)
+    probs = np.asarray(experiment["pnn_probabilities"], dtype=float)
+    if len(classes) >= 2 and probs.shape == (len(y_true), len(classes)):
+        if len(classes) == 2:
+            y_bin = np.column_stack([(y_true == index).astype(int) for index in range(2)])
+        else:
+            y_bin = label_binarize(y_true, classes=np.arange(len(classes)))
+        fig, ax = plt.subplots(figsize=(7, 5))
+        curves = 0
+        for index, name in enumerate(classes):
+            if len(np.unique(y_bin[:, index])) < 2:
+                continue
+            fpr, tpr, _ = roc_curve(y_bin[:, index], probs[:, index])
+            ax.plot(fpr, tpr, label=f"{name} (AUC={auc(fpr, tpr):.3f})")
+            curves += 1
+        if curves:
+            ax.plot([0, 1], [0, 1], linestyle="--", label="Chance")
+            ax.set_xlabel("False positive rate")
+            ax.set_ylabel("True positive rate")
+            ax.set_title("PNN one-vs-rest ROC curves — final test")
+            ax.legend(fontsize=8, loc="lower right")
+            fig.tight_layout()
+            add_figure(items, "pnn_roc", "Figure: PNN one-vs-rest ROC curves for test classes where both outcomes are present.",
+                       "الشكل: منحنيات ROC بنمط واحد مقابل البقية لنموذج PNN للفئات التي تتوفر لها الحالتان.", fig)
+        else:
+            plt.close(fig)
+    return items
+
+
+def make_report_payload(dataset, preprocessing, split_counts, split_strategy,
+                        features, seed, experiment):
     return {
-        "Accuracy": accuracy_score(y, pred),
-        "Macro-F1": f1_score(y, pred, average="macro", zero_division=0),
-        "Balanced accuracy": balanced_accuracy_score(y, pred),
+        "title_ar": "التحليل العلمي للتعرّف على إيماءات اليد باستخدام إشارات العضلات السطحية",
+        "title_en": "Scientific Analysis of Hand Gesture Recognition Using Surface EMG",
+        "generated_at": datetime.now(timezone.utc).isoformat(),
+        "dataset": dataset,
+        "preprocessing": preprocessing,
+        "split": {
+            "strategy": split_strategy,
+            "train": int(split_counts["train"]),
+            "validation": int(split_counts["validation"]),
+            "test": int(split_counts["test"]),
+        },
+        "features": list(features),
+        "seed": int(seed),
+        "parameters": experiment["parameters"],
+        "test_metrics": experiment["test_metrics"],
+        "per_class": experiment["per_class"],
+        "software_versions": {
+            "python": __import__("platform").python_version(),
+            "streamlit": st.__version__,
+            "numpy": np.__version__,
+            "pandas": pd.__version__,
+        },
     }
 
-def show_matrices(y, knn, pnn, names, title):
-    fig, axes = plt.subplots(1, 2, figsize=(10, 4))
-    for ax, pred, name in [(axes[0], knn, "KNN"), (axes[1], pnn, "PNN")]:
-        cm = confusion_matrix(y, pred, labels=np.arange(len(names)))
-        ConfusionMatrixDisplay(cm, display_labels=names).plot(
-            ax=ax, colorbar=False, cmap="Blues", values_format="d"
-        )
-        ax.set_title(name)
-        ax.set_xlabel("Predicted")
-        ax.set_ylabel("Actual")
-        ax.tick_params(axis="x", labelrotation=35)
-    fig.tight_layout()
-    st.pyplot(fig, use_container_width=True)
-    plt.close(fig)
 
-with st.sidebar:
-    st.header("مصدر البيانات")
-    mode = st.radio("اختر طريقة الإدخال", [
-        "بيانات افتراضية للتعلّم",
-        "CSV بخصائص جاهزة",
-        "CSV بإشارات sEMG خام",
-    ])
-    st.divider()
-    st.header("تقسيم البيانات")
-    test_size = st.slider("نسبة الاختبار النهائي", .10, .35, .20, .05)
-    val_size = st.slider("نسبة التحقق", .10, .35, .20, .05)
-    seed = int(st.number_input("رقم عشوائي لإعادة التجربة", 0, 999999, 17))
-    if test_size + val_size >= .70:
-        st.error("اجعل مجموع نسبتي التحقق والاختبار أقل من 70%.")
-    st.caption("يُستخدم التدريب لتعلّم النماذج والتقييس، والتحقق لضبط المعلمات، والاختبار للتقييم النهائي.")
-    st.divider()
-    st.header("معلمات التصنيف")
-    k = st.slider("عدد الجيران K في KNN", 1, 31, 5)
-    sigma = st.slider("عرض نواة Gaussian (σ) في PNN", .05, 4.0, .70, .05)
-    prior = st.selectbox("الاحتمال القبلي للفئات في PNN", ["متساوية", "حسب تكرار الفئة"])
-
-frame = None
-label_col = None
-split_groups = []
-metadata_cols = []
-source = mode
-
-if mode == "بيانات افتراضية للتعلّم":
-    a, b, c = st.columns(3)
-    with a:
-        n = st.slider("عدد العينات الافتراضية", 120, 2400, 600, 60)
-    with b:
-        classes = st.slider("عدد الإيماءات", 2, 8, 3)
-    with c:
-        noise = st.slider("تداخل الفئات/الضوضاء", .2, 2.0, .75, .05)
-    frame = synthetic_data(n, classes, noise, seed)
-    label_col = "label"
-    split_choice = st.selectbox("طريقة الفصل", ["عشوائي طبقي على مستوى العينات", "فصل حسب الشخص الافتراضي"])
-    if split_choice == "فصل حسب الشخص الافتراضي":
-        split_groups = ["subject_id"]
-    st.info("الميزات الثلاث في هذا الوضع افتراضية، والغرض منها توضيح الخوارزميتين.")
-
-elif mode == "CSV بخصائص جاهزة":
-    upload = st.file_uploader("ارفع CSV: كل صف نافذة/عينة، والخصائص في أعمدة رقمية", type=["csv"])
-    if upload is not None:
-        try:
-            frame = pd.read_csv(upload)
-            if frame.empty:
-                raise ValueError("الملف لا يحتوي صفوفًا.")
-            label_col = st.selectbox("عمود الفئة/الإيماءة", frame.columns.tolist())
-            candidates = [c for c in frame.columns if c != label_col]
-            suggested = [c for c in candidates if any(x in c.lower() for x in
-                         ["subject", "participant", "person", "record", "session", "trial", "segment"])]
-            split_groups = st.multiselect(
-                "أعمدة الفصل المستقل (اختياري)",
-                candidates, default=suggested[:1],
-                help="اختر subject/person للتعميم على أشخاص جدد، أو recording/trial لاختبار تسجيلات مستقلة.",
-            )
-            metadata_cols = split_groups
-        except Exception as exc:
-            st.error(f"تعذر قراءة الملف: {exc}")
-            frame = None
-
-else:
-    upload = st.file_uploader(
-        "ارفع CSV للإشارات الخام: صف لكل عينة زمنية وعمود لكل قناة sEMG", type=["csv"]
-    )
-    if upload is not None:
-        try:
-            raw = pd.read_csv(upload)
-            label_col = st.selectbox("عمود اسم الإيماءة", raw.columns.tolist(), key="raw_label")
-            identifiers = [c for c in raw.columns if c != label_col]
-            default_ids = [c for c in identifiers if any(x in c.lower() for x in
-                           ["subject", "participant", "person", "record", "session", "trial", "segment"])]
-            extract_groups = st.multiselect(
-                "معرّفات الشخص/التسجيل/التكرار لحماية حدود التسجيل",
-                identifiers, default=default_ids,
-                key="raw_extract_groups",
-            )
-            split_groups = st.multiselect(
-                "أعمدة الفصل بين التدريب والتحقق والاختبار",
-                extract_groups,
-                default=[c for c in extract_groups if any(x in c.lower() for x in
-                         ["subject", "participant", "person"])][:1],
-                key="raw_split_groups",
-                help="اختر subject لاختبار أشخاص لم يظهروا في التدريب. تبقى معرّفات التسجيل مستخدمة لمنع عبور حدود النوافذ.",
-            )
-            channels = st.multiselect(
-                "قنوات sEMG الرقمية",
-                [c for c in raw.select_dtypes(include=np.number).columns if c not in extract_groups],
-                default=[c for c in raw.select_dtypes(include=np.number).columns if c not in extract_groups],
-                key="raw_channels",
-            )
-            with st.expander("إعدادات استخراج الخصائص", expanded=True):
-                x1, x2 = st.columns(2)
-                with x1:
-                    window = st.number_input("طول النافذة بالعينات", 16, 10000, 200, 16)
-                with x2:
-                    overlap = st.slider("تداخل النوافذ (%)", 0, 90, 50, 5)
-                selected = st.multiselect(
-                    "الخصائص الزمنية",
-                    ["MAV", "RMS", "WL", "STD", "IEMG", "VAR", "ZC", "SSC"],
-                    default=["MAV", "RMS", "WL", "STD"],
-                )
-                threshold = st.number_input("عتبة ZC وSSC بوحدة الإشارة", min_value=0.0, value=.01, step=.01)
-            if not extract_groups:
-                st.warning("حدد معرّف تسجيل/تكرار كي لا تعبر النوافذ بين تسجيلات منفصلة. تأكد أيضًا من ترتيب الصفوف زمنيًا.")
-            if st.button("استخراج الخصائص", type="primary"):
-                try:
-                    step = max(1, int(round(window * (1-overlap/100))))
-                    extracted = extract_features(
-                        raw, label_col, channels, extract_groups, int(window), step,
-                        selected, float(threshold),
-                    )
-                    st.session_state["extracted_features"] = extracted
-                    st.session_state["extracted_label"] = label_col
-                    st.session_state["extracted_split_groups"] = list(split_groups)
-                    st.session_state["extracted_metadata"] = list(extract_groups)
-                    st.success(f"اكتمل استخراج الخصائص: {len(extracted)} نافذة.")
-                except Exception as exc:
-                    st.error(f"تعذر استخراج الخصائص: {exc}")
-            if "extracted_features" in st.session_state:
-                frame = st.session_state["extracted_features"]
-                label_col = st.session_state["extracted_label"]
-                split_groups = st.session_state["extracted_split_groups"]
-                metadata_cols = st.session_state["extracted_metadata"]
-        except Exception as exc:
-            st.error(f"تعذر قراءة الملف: {exc}")
-            frame = None
-
-if frame is None or label_col is None:
-    st.subheader("كيف تستخدم المختبر؟")
-    st.markdown(
-        "1. ابدأ بالبيانات الافتراضية لاستكشاف تأثير K وσ.\\n"
-        "2. ارفع CSV بخصائص جاهزة، أو CSV بالإشارات الخام.\\n"
-        "3. اختر معرّف الشخص أو التسجيل عند توفره لمنع تسرب النوافذ.\\n"
-        "4. استخدم مجموعة التحقق لاختيار المعلمات، ثم اضغط زر الاختبار النهائي مرة واحدة."
-    )
-    st.stop()
-
-st.subheader("معاينة البيانات")
-st.dataframe(frame.head(10), use_container_width=True)
-c1, c2, c3 = st.columns(3)
-c1.metric("عدد الصفوف", f"{len(frame):,}")
-c2.metric("عدد الفئات", str(frame[label_col].nunique()))
-c3.metric("أعمدة الفصل", str(len(split_groups)))
-
-exclude = [label_col, "window_start", *split_groups, *metadata_cols]
-features = [c for c in frame.select_dtypes(include=np.number).columns if c not in exclude]
-if not features:
-    st.error("لم يتم العثور على خصائص رقمية. راجع ملف البيانات واختيارات الأعمدة.")
-    st.stop()
-
-if split_groups:
-    st.info("سيتم إبقاء كل شخص/تسجيل محدد في قسم واحد فقط (تدريب أو تحقق أو اختبار).")
-else:
-    st.warning("تقسيم طبقي على مستوى الصفوف. عند استخدام نوافذ متداخلة، اختر عمود الشخص أو التسجيل لتجنّب تسرب المعلومات.")
-
-try:
-    train_df, val_df, test_df = split_data(
-        frame, features, label_col, split_groups,
-        float(test_size), float(val_size), seed,
-    )
-except Exception as exc:
-    st.error(f"تعذر تقسيم البيانات: {exc}")
-    st.stop()
-
-total = len(train_df) + len(val_df) + len(test_df)
-st.subheader("توزيع البيانات")
-st.dataframe(pd.DataFrame({
-    "المجموعة": ["التدريب", "التحقق", "الاختبار النهائي"],
-    "عدد الصفوف": [len(train_df), len(val_df), len(test_df)],
-    "النسبة": [len(train_df)/total, len(val_df)/total, len(test_df)/total],
-}), use_container_width=True)
-if total < len(frame):
-    st.caption(f"تم استبعاد {len(frame)-total} صفوف تحتوي قيمًا ناقصة أو غير صالحة.")
-
-try:
-    encoder = LabelEncoder()
-    y_train = encoder.fit_transform(train_df[label_col].astype(str))
-    y_val = encoder.transform(val_df[label_col].astype(str))
-    scaler = StandardScaler()
-    X_train = scaler.fit_transform(train_df[features].to_numpy(float))
-    X_val = scaler.transform(val_df[features].to_numpy(float))
-    k_eff = min(k, len(X_train))
-    knn = KNeighborsClassifier(n_neighbors=k_eff, weights="uniform")
-    knn.fit(X_train, y_train)
-    pred_knn_val = knn.predict(X_val)
-    pred_pnn_val, prob_pnn_val = pnn_predict(
-        X_train, y_train, X_val, sigma, np.arange(len(encoder.classes_)), prior
-    )
-except Exception as exc:
-    st.error(f"تعذر تدريب النماذج: {exc}")
-    st.stop()
-
-names = encoder.classes_
-m_knn = metrics(y_val, pred_knn_val)
-m_pnn = metrics(y_val, pred_pnn_val)
-st.divider()
-st.subheader("نتائج مجموعة التحقق — اضبط المعلمات هنا")
-st.caption("مجموعة التحقق مخصصة لاختيار K وσ. لا تستخدم مجموعة الاختبار لهذا الغرض.")
-st.dataframe(pd.DataFrame([
-    {"النموذج": "KNN", **m_knn, "المعلمات": f"K={k_eff}"},
-    {"النموذج": "PNN", **m_pnn, "المعلمات": f"σ={sigma:.2f}؛ prior={prior}"},
-]), use_container_width=True)
-m1, m2, m3, m4 = st.columns(4)
-m1.metric("KNN Accuracy", f"{m_knn['Accuracy']:.2%}")
-m2.metric("PNN Accuracy", f"{m_pnn['Accuracy']:.2%}")
-m3.metric("KNN Macro-F1", f"{m_knn['Macro-F1']:.2%}")
-m4.metric("PNN Macro-F1", f"{m_pnn['Macro-F1']:.2%}")
-show_matrices(y_val, pred_knn_val, pred_pnn_val, names, "Validation")
-
-validation_predictions = pd.DataFrame({
-    "الفئة_الحقيقية": names[y_val],
-    "تنبؤ_KNN": names[pred_knn_val],
-    "تنبؤ_PNN": names[pred_pnn_val],
-    "ثقة_PNN": np.max(prob_pnn_val, axis=1),
-})
-st.download_button(
-    "تنزيل تنبؤات التحقق CSV", csv_bytes(validation_predictions),
-    "validation_predictions.csv", "text/csv",
+st.title("🧪 مختبر التحليل العلمي لإشارات sEMG")
+st.write(
+    "منصة بحثية لتجهيز بيانات NinaPro أو بيانات EMG الخاصة، واستخراج الخصائص، "
+    "وتقييم KNN وPNN، وإنشاء رسوم وتقارير مشروع التخرج بالعربية والإنجليزية."
+)
+st.info(
+    "مبدأ النزاهة العلمية: لا تُعرض نتائج أو أعداد أو مراجع غير محسوبة من البيانات المرفوعة. "
+    "البيانات الاصطناعية مخصصة لفحص البرنامج فقط، ويُشار إليها بوضوح في أي تقرير."
 )
 
-st.divider()
-st.subheader("الاختبار النهائي")
-st.write("بعد تثبيت K وσ بالاعتماد على Validation، شغّل اختبارًا نهائيًا على بيانات لم تُستخدم في اختيار المعلمات.")
-if st.button("اعتماد المعلمات وإجراء الاختبار النهائي", type="primary"):
-    y_test = encoder.transform(test_df[label_col].astype(str))
-    X_test = scaler.transform(test_df[features].to_numpy(float))
-    pred_knn_test = knn.predict(X_test)
-    pred_pnn_test, prob_pnn_test = pnn_predict(
-        X_train, y_train, X_test, sigma, np.arange(len(names)), prior
+with st.sidebar:
+    st.header("1. مصدر البيانات")
+    mode = st.radio(
+        "نوع الإدخال",
+        [
+            "NinaPro / MATLAB MAT",
+            "بيانات EMG خاصة / MATLAB MAT",
+            "CSV بإشارات EMG خام",
+            "CSV بخصائص مستخرجة",
+            "بيانات اصطناعية للتجربة البرمجية فقط",
+        ],
     )
-    tm_knn = metrics(y_test, pred_knn_test)
-    tm_pnn = metrics(y_test, pred_pnn_test)
-    st.success("تم تقييم النموذج على مجموعة الاختبار النهائية.")
-    st.write(f"المعلمات المستخدمة: K={k_eff}، σ={sigma:.2f}، prior={prior}")
-    st.dataframe(pd.DataFrame([
-        {"النموذج": "KNN", **tm_knn},
-        {"النموذج": "PNN", **tm_pnn},
-    ]), use_container_width=True)
-    show_matrices(y_test, pred_knn_test, pred_pnn_test, names, "Final Test")
-    final_predictions = pd.DataFrame({
-        "الفئة_الحقيقية": names[y_test],
-        "تنبؤ_KNN": names[pred_knn_test],
-        "تنبؤ_PNN": names[pred_pnn_test],
-        "ثقة_PNN": np.max(prob_pnn_test, axis=1),
-    })
-    st.download_button(
-        "تنزيل تنبؤات الاختبار CSV", csv_bytes(final_predictions),
-        "final_test_predictions.csv", "text/csv",
-    )
-    report = (
-        "ملخص تجربة KNN وPNN\n"
-        f"المصدر: {source}\nعدد العينات المستخدمة: {total}\n"
-        f"الخصائص: {', '.join(features)}\nالفئات: {', '.join(names)}\n"
-        f"مجموعات الفصل: {', '.join(split_groups) if split_groups else 'تقسيم طبقي على مستوى الصفوف'}\n"
-        f"KNN: K={k_eff}, Accuracy={tm_knn['Accuracy']:.5f}, Macro-F1={tm_knn['Macro-F1']:.5f}\n"
-        f"PNN: sigma={sigma:.3f}, prior={prior}, Accuracy={tm_pnn['Accuracy']:.5f}, Macro-F1={tm_pnn['Macro-F1']:.5f}\n"
-        "تنبيه: لا تضبط المعلمات باستخدام مجموعة الاختبار. البيانات الافتراضية ليست قياسات حقيقية.\n"
-    )
-    st.download_button("تنزيل ملخص التجربة TXT", report.encode("utf-8"), "experiment_summary.txt", "text/plain")
+    st.divider()
+    st.header("2. تقسيم التجربة")
+    test_size = st.slider("نسبة الاختبار النهائي", .10, .35, .20, .05)
+    val_size = st.slider("نسبة التحقق", .10, .35, .20, .05)
+    seed = int(st.number_input("البذرة العشوائية", 0, 999999, 17))
+    if test_size + val_size >= .70:
+        st.error("يجب أن يكون مجموع نسبتي التحقق والاختبار أقل من 70%.")
+    st.divider()
+    st.header("3. إعداد النماذج")
+    tuning_mode = st.radio("اختيار المعلمات", ["بحث تلقائي باستخدام Validation", "قيم يدوية"])
+    manual_k = st.slider("K في KNN", 1, 31, 5)
+    manual_sigma = st.slider("σ في PNN", .05, 4.0, .70, .05)
+    pnn_prior = st.selectbox("الاحتمال القبلي لـ PNN", ["متساوية", "حسب تكرار الفئة"])
 
-with st.expander("شرح مختصر للخصائص الزمنية"):
+raw_frame = None
+feature_frame = None
+label_col = None
+channels = []
+segment_cols = []
+split_groups = []
+metadata_cols = []
+dataset_info = {}
+preprocessing_info = {
+    "sampling_rate_hz": None,
+    "bandpass_hz": None,
+    "notch_hz": None,
+    "window_samples": None,
+    "overlap_percent": None,
+    "filtering_enabled": False,
+}
+source_mode = mode
+file_token = None
+
+if mode in ("NinaPro / MATLAB MAT", "بيانات EMG خاصة / MATLAB MAT"):
+    upload = st.file_uploader("ارفع ملف MATLAB بصيغة MAT", type=["mat"], key="mat_upload")
+    if upload is not None:
+        file_bytes = upload.getvalue()
+        file_token = sha256_bytes(file_bytes)
+        try:
+            variables = cached_load_mat(file_bytes)
+            signal_candidates = []
+            for name, value in variables.items():
+                try:
+                    oriented = orient_signal_matrix(value)
+                    if oriented.shape[1] >= 1 and oriented.shape[0] >= 2:
+                        signal_candidates.append(name)
+                except (ValueError, TypeError):
+                    continue
+            if not signal_candidates:
+                st.error("لم أجد مصفوفة إشارة رقمية ثنائية الأبعاد في ملف MAT.")
+            else:
+                preferred_signals = [x for x in signal_candidates if x.lower().endswith(".emg") or x.lower() == "emg"]
+                signal_default = preferred_signals[0] if preferred_signals else signal_candidates[0]
+                signal_name = st.selectbox(
+                    "متغير مصفوفة الإشارة",
+                    signal_candidates,
+                    index=signal_candidates.index(signal_default),
+                )
+                signal = orient_signal_matrix(variables[signal_name])
+                n_samples, n_channels = signal.shape
+                vector_candidates = aligned_vector_variables(variables, n_samples)
+                if not vector_candidates:
+                    st.error(
+                        f"لم أجد متغيرات فئات/معرّفات بطول {n_samples} عينة. "
+                        "يلزم توفير متجه فئة متوافق مع مصفوفة الإشارة."
+                    )
+                else:
+                    label_defaults = [
+                        n for n in vector_candidates
+                        if n.lower().endswith("restimulus") or n.lower() == "restimulus"
+                    ]
+                    if not label_defaults:
+                        label_defaults = [n for n in vector_candidates if n.lower().endswith("stimulus") or n.lower() == "stimulus"]
+                    label_name = st.selectbox(
+                        "متغير تسمية الحركة (Gesture label)",
+                        vector_candidates,
+                        index=vector_candidates.index(label_defaults[0]) if label_defaults else 0,
+                    )
+                    group_candidates = [n for n in vector_candidates if n != label_name]
+                    suggested_groups = [
+                        n for n in group_candidates
+                        if any(key in n.lower() for key in ["repetition", "rerepetition", "trial", "record", "session", "subject", "participant"])
+                    ]
+                    segment_cols = st.multiselect(
+                        "متغيرات حدود المقاطع/التسجيلات",
+                        group_candidates,
+                        default=suggested_groups[:1],
+                        help="تستخدم لمنع إنشاء نافذة تعبر حدود مقطع أو تكرار. راجع معنى كل متغير في وصف قاعدة البيانات.",
+                    )
+                    split_options = segment_cols.copy()
+                    split_defaults = [
+                        n for n in split_options
+                        if any(key in n.lower() for key in ["subject", "participant", "person", "repetition", "trial"])
+                    ]
+                    split_groups = st.multiselect(
+                        "مجموعات الفصل المستقل Train / Validation / Test",
+                        split_options,
+                        default=split_defaults[:1],
+                        help="اختيار subject يختبر التعميم على أشخاص غير موجودين في التدريب. اختيار repetition يختبر تكرارات منفصلة.",
+                    )
+                    channel_indices = st.multiselect(
+                        "قنوات sEMG المستخدمة",
+                        list(range(n_channels)),
+                        default=list(range(n_channels)),
+                        format_func=lambda value: f"Channel {value + 1}",
+                    )
+                    if channel_indices:
+                        raw_frame, channels = build_emg_frame(
+                            variables, signal_name, label_name, segment_cols, channel_indices
+                        )
+                        metadata_cols = list(segment_cols)
+                        preprocessing_info["source_signal_variable"] = signal_name
+                        preprocessing_info["label_variable"] = label_name
+                        preprocessing_info["segmentation_variables"] = segment_cols
+                        dataset_info = {
+                            "name": upload.name,
+                            "kind": "NinaPro MAT" if mode.startswith("NinaPro") else "Custom MATLAB MAT",
+                            "sha256": file_token,
+                            "raw_samples": int(len(raw_frame)),
+                            "channels": channels,
+                            "is_synthetic": False,
+                        }
+                        st.success(
+                            f"تمت قراءة المصفوفة: {n_samples:,} عينة × {len(channel_indices)} قناة. "
+                            "لم تُحتسب نتائج تصنيف بعد."
+                        )
+        except Exception as exc:
+            st.error(f"تعذر فتح ملف MAT: {exc}")
+
+elif mode == "CSV بإشارات EMG خام":
+    upload = st.file_uploader("ارفع CSV: صف لكل عينة زمنية وعمود لكل قناة", type=["csv"], key="raw_csv")
+    if upload is not None:
+        file_bytes = upload.getvalue()
+        file_token = sha256_bytes(file_bytes)
+        try:
+            raw = pd.read_csv(upload)
+            if raw.empty:
+                raise ValueError("ملف CSV لا يحتوي صفوفًا.")
+            label_col = st.selectbox("عمود تسمية الحركة", raw.columns.tolist(), key="csv_raw_label")
+            identifiers = [c for c in raw.columns if c != label_col]
+            candidates = raw.select_dtypes(include=np.number).columns.tolist()
+            likely_ids = [c for c in identifiers if any(k in c.lower() for k in ["subject", "participant", "person", "record", "session", "trial", "rep", "sample", "time", "index"])]
+            suggested_channels = [c for c in candidates if c != label_col and c not in likely_ids]
+            channels = st.multiselect(
+                "قنوات EMG الرقمية",
+                candidates,
+                default=suggested_channels,
+            )
+            segment_cols = st.multiselect(
+                "أعمدة حدود المقاطع/التسجيلات",
+                identifiers,
+                default=[c for c in identifiers if any(k in c.lower() for k in ["subject", "record", "session", "trial", "rep"])],
+            )
+            metadata_cols = list(segment_cols)
+            split_groups = st.multiselect(
+                "مجموعات الفصل المستقل",
+                segment_cols,
+                default=[c for c in segment_cols if any(k in c.lower() for k in ["subject", "participant", "person"])][:1],
+            )
+            if channels:
+                raw_frame = raw.copy()
+                raw_frame[label_col] = raw_frame[label_col].astype(str)
+                dataset_info = {
+                    "name": upload.name,
+                    "kind": "Custom raw EMG CSV",
+                    "sha256": file_token,
+                    "raw_samples": int(len(raw_frame)),
+                    "channels": channels,
+                    "is_synthetic": False,
+                }
+        except Exception as exc:
+            st.error(f"تعذر قراءة CSV: {exc}")
+
+elif mode == "CSV بخصائص مستخرجة":
+    upload = st.file_uploader("ارفع CSV: صف لكل نافذة وخصائص رقمية مع عمود الفئة", type=["csv"], key="features_csv")
+    if upload is not None:
+        file_bytes = upload.getvalue()
+        file_token = sha256_bytes(file_bytes)
+        try:
+            feature_frame = pd.read_csv(upload)
+            if feature_frame.empty:
+                raise ValueError("ملف CSV لا يحتوي صفوفًا.")
+            label_col = st.selectbox("عمود الفئة/الإيماءة", feature_frame.columns.tolist(), key="csv_feature_label")
+            metadata_cols = [
+                c for c in feature_frame.columns
+                if c != label_col and (
+                    not pd.api.types.is_numeric_dtype(feature_frame[c])
+                    or any(k in c.lower() for k in ["subject", "participant", "person", "record", "session", "trial", "rep", "index", "window"])
+                )
+            ]
+            split_groups = [c for c in metadata_cols if any(k in c.lower() for k in ["subject", "participant", "person", "record", "session", "trial", "rep"])]
+            dataset_info = {
+                "name": upload.name,
+                "kind": "Feature CSV",
+                "sha256": file_token,
+                "raw_samples": None,
+                "channels": [],
+                "is_synthetic": False,
+                "feature_rows": int(len(feature_frame)),
+                "classes": sorted(feature_frame[label_col].astype(str).unique().tolist()),
+            }
+            preprocessing_info["features_source"] = "features supplied in CSV; preprocessing not reconstructed"
+        except Exception as exc:
+            st.error(f"تعذر قراءة ملف الخصائص: {exc}")
+            feature_frame = None
+
+elif mode == "بيانات اصطناعية للتجربة البرمجية فقط":
+    n = st.slider("عدد العينات الاصطناعية", 120, 2400, 600, 60)
+    class_count = st.slider("عدد الفئات الاصطناعية", 2, 8, 3)
+    noise = st.slider("مستوى التداخل", .2, 2.0, .75, .05)
+    demo_seed = int(st.number_input("بذرة توليد البيانات", 0, 999999, 17))
+    feature_frame = synthetic_data(n, class_count, noise, demo_seed)
+    label_col = "label"
+    split_groups = []
+    metadata_cols = []
+    feature_cols = ["MAV_demo", "RMS_demo", "WL_demo"]
+    file_token = f"synthetic:{n}:{class_count}:{noise}:{demo_seed}"
+    dataset_info = {
+        "name": "Generated synthetic demonstration",
+        "kind": "Synthetic demonstration",
+        "sha256": "not applicable — procedurally generated data",
+        "raw_samples": None,
+        "channels": [],
+        "is_synthetic": True,
+        "feature_rows": int(len(feature_frame)),
+        "classes": sorted(feature_frame[label_col].unique().tolist()),
+    }
+    preprocessing_info["features_source"] = "synthetic; not measured sEMG"
+
+if file_token and st.session_state.get("dataset_token") != file_token:
+    for key in ("saved_features", "saved_experiment", "saved_figures", "saved_report_payload",
+                "experiment_token", "processed_raw", "processing_token", "preprocessing_meta"):
+        st.session_state.pop(key, None)
+    st.session_state["dataset_token"] = file_token
+
+if st.session_state.get("preprocessing_meta") and st.session_state.get("processing_token") == file_token:
+    preprocessing_info.update(st.session_state["preprocessing_meta"])
+
+if raw_frame is not None:
+    st.subheader("4. جودة البيانات والمعالجة المسبقة")
+    if mode.startswith("NinaPro") or mode.startswith("بيانات EMG"):
+        if "label_variable" in preprocessing_info:
+            label_col = preprocessing_info["label_variable"]
+    if label_col is not None:
+        raw_frame[label_col] = raw_frame[label_col].astype(str)
+        all_labels = sorted(raw_frame[label_col].dropna().unique().tolist())
+        excluded_labels = st.multiselect("فئات لا تريد إدراجها في التدريب (اختياري)", all_labels, default=[])
+        if excluded_labels:
+            raw_frame = raw_frame.loc[~raw_frame[label_col].isin(excluded_labels)].copy()
+        qc1, qc2, qc3, qc4 = st.columns(4)
+        qc1.metric("عدد العينات", f"{len(raw_frame):,}")
+        qc2.metric("عدد القنوات", str(len(channels)))
+        qc3.metric("عدد الفئات المتبقية", str(raw_frame[label_col].nunique()))
+        qc4.metric("القيم المفقودة", f"{int(raw_frame[[*channels, label_col]].isna().sum().sum()):,}")
+        st.dataframe(
+            raw_frame[label_col].value_counts().rename_axis("Gesture label").reset_index(name="Samples"),
+            use_container_width=True,
+        )
+        with st.expander("إعدادات المرشحات — اختيارية"):
+            apply_bandpass = st.checkbox("تطبيق Band-pass filter")
+            filter_rate = st.number_input(
+                "تردد أخذ العينات الحقيقي (Hz)",
+                min_value=0.0, value=float(preprocessing_info.get("sampling_rate_hz") or 0.0), step=10.0,
+                help="لا تفعّل المرشحات قبل إدخال تردد أخذ العينات الصحيح من وصف قاعدة البيانات أو جهاز التسجيل.",
+            )
+            low_cut = st.number_input("الحد الأدنى للمرشح (Hz)", min_value=0.1, value=20.0, step=1.0)
+            high_cut = st.number_input("الحد الأعلى للمرشح (Hz)", min_value=0.2, value=450.0, step=5.0)
+            notch_choice = st.selectbox("Notch filter", ["بدون", "50 Hz", "60 Hz"])
+            filter_order = st.slider("رتبة Butterworth", 1, 8, 4)
+        processing_config_token = (file_token, tuple(excluded_labels), tuple(channels), tuple(segment_cols),
+                                   apply_bandpass, filter_rate, low_cut, high_cut, notch_choice, filter_order)
+        if st.session_state.get("processing_config_token") != processing_config_token:
+            for key in ("processed_raw", "saved_features", "saved_experiment", "saved_figures", "saved_report_payload"):
+                st.session_state.pop(key, None)
+            st.session_state["processing_config_token"] = processing_config_token
+        if st.button("تطبيق إعدادات المعالجة وتجهيز الإشارة", type="primary"):
+            try:
+                processed = raw_frame.copy()
+                bandpass = (float(low_cut), float(high_cut)) if apply_bandpass else None
+                notch_hz = None if notch_choice == "بدون" else float(notch_choice.split()[0])
+                if apply_bandpass or notch_hz is not None:
+                    if filter_rate <= 0:
+                        raise ValueError("أدخل تردد أخذ العينات الحقيقي قبل تفعيل المرشح.")
+                    boundaries = [label_col, *segment_cols]
+                    processed, filter_details = preprocess_emg(
+                        processed, channels, filter_rate, bandpass, notch_hz, boundaries, filter_order
+                    )
+                    preprocessing_info.update(filter_details)
+                    preprocessing_info["filtering_enabled"] = True
+                else:
+                    preprocessing_info.update({
+                        "sampling_rate_hz": float(filter_rate) if filter_rate > 0 else None,
+                        "bandpass_hz": None,
+                        "notch_hz": None,
+                        "filtering_enabled": False,
+                    })
+                st.session_state["processed_raw"] = processed
+                st.session_state["processing_token"] = file_token
+                st.session_state["preprocessing_meta"] = dict(preprocessing_info)
+                st.success("تم تجهيز نسخة التحليل. الإشارة الأصلية لم تُعدّل في الملف المرفوع.")
+            except Exception as exc:
+                st.error(f"تعذرت المعالجة: {exc}")
+
+        active_raw = st.session_state.get("processed_raw", raw_frame)
+        sample_rate = preprocessing_info.get("sampling_rate_hz") or 0.0
+        if channels:
+            plot_channel = st.selectbox("قناة المعاينة", channels)
+            values = pd.to_numeric(active_raw[plot_channel], errors="coerce").dropna().to_numpy(float)
+            if len(values):
+                limit = min(len(values), 6000)
+                x = np.arange(limit) / sample_rate if sample_rate else np.arange(limit)
+                fig, ax = plt.subplots(figsize=(12, 3))
+                ax.plot(x, values[:limit], linewidth=.7)
+                ax.set_xlabel("Time (s)" if sample_rate else "Sample index")
+                ax.set_ylabel("Amplitude")
+                ax.set_title(f"Signal preview — {plot_channel}")
+                st.pyplot(fig, use_container_width=True)
+                plt.close(fig)
+
+        st.subheader("5. استخراج الخصائص")
+        window = st.number_input("طول النافذة بالعينات", min_value=16, max_value=20000, value=200, step=16)
+        overlap = st.slider("تداخل النوافذ (%)", 0, 90, 50, 5)
+        selected_features = st.multiselect(
+            "الخصائص الزمنية",
+            ["MAV", "RMS", "WL", "STD", "IEMG", "VAR", "ZC", "SSC"],
+            default=["MAV", "RMS", "WL", "STD"],
+        )
+        zc_threshold = st.number_input("عتبة ZC وSSC بوحدة الإشارة", min_value=0.0, value=.01, step=.01)
+        if st.button("استخراج خصائص النوافذ", type="primary"):
+            try:
+                active = st.session_state.get("processed_raw", raw_frame).copy()
+                step = max(1, int(round(window * (1 - overlap/100))))
+                extracted = extract_features(
+                    active, label_col, channels, segment_cols,
+                    int(window), step, selected_features, float(zc_threshold),
+                )
+                st.session_state["saved_features"] = extracted
+                st.session_state["features_label"] = label_col
+                st.session_state["features_split_groups"] = list(split_groups)
+                st.session_state["features_metadata_cols"] = list(metadata_cols)
+                st.session_state["features_source_name"] = dataset_info.get("name")
+                preprocessing_info.update({
+                    "window_samples": int(window),
+                    "overlap_percent": int(overlap),
+                    "selected_features": list(selected_features),
+                    "zc_ssc_threshold": float(zc_threshold),
+                })
+                st.session_state["preprocessing_meta"] = dict(preprocessing_info)
+                dataset_info["feature_rows"] = int(len(extracted))
+                dataset_info["classes"] = sorted(extracted[label_col].astype(str).unique().tolist())
+                st.success(f"تم استخراج {len(extracted):,} نافذة و{len(selected_features)} خصائص لكل قناة.")
+            except Exception as exc:
+                st.error(f"فشل استخراج الخصائص: {exc}")
+
+    feature_frame = st.session_state.get("saved_features", feature_frame)
+    if feature_frame is not None and label_col is not None:
+        label_col = st.session_state.get("features_label", label_col)
+        split_groups = st.session_state.get("features_split_groups", split_groups)
+        metadata_cols = st.session_state.get("features_metadata_cols", metadata_cols)
+
+if feature_frame is not None:
+    if "features_label" in st.session_state and mode not in ("CSV بخصائص مستخرجة", "بيانات اصطناعية للتجربة البرمجية فقط"):
+        label_col = st.session_state["features_label"]
+    if label_col is None:
+        label_col = st.selectbox("عمود الفئة", feature_frame.columns.tolist(), key="fallback_label")
+    if mode == "CSV بخصائص مستخرجة":
+        label_col = label_col or st.session_state.get("csv_feature_label")
+    numeric_cols = feature_frame.select_dtypes(include=np.number).columns.tolist()
+    excluded = [label_col, "sample_index", "window_start", "window_end", *split_groups, *metadata_cols]
+    candidate_features = [c for c in numeric_cols if c not in excluded]
+    if not candidate_features:
+        st.error("لم يتبق أي عمود خصائص رقمي. تحقق من اختيار عمود الفئة والمعرّفات.")
+    else:
+        selected_model_features = st.multiselect(
+            "الخصائص التي ستدخل إلى KNN وPNN",
+            candidate_features,
+            default=candidate_features,
+        )
+        remaining_group_options = [
+            c for c in feature_frame.columns
+            if c != label_col and c not in selected_model_features
+            and c not in ("sample_index", "window_start", "window_end")
+        ]
+        split_groups = st.multiselect(
+            "أعمدة الفصل المستقل (الشخص/التسجيل/التكرار)",
+            remaining_group_options,
+            default=[c for c in remaining_group_options if c in split_groups],
+            help="لا تختر عمودًا مشتقًا من الفئة على أنه معرف مستقل.",
+        )
+        st.subheader("6. معاينة جدول الخصائص")
+        st.dataframe(feature_frame.head(12), use_container_width=True)
+        c1, c2, c3 = st.columns(3)
+        c1.metric("عدد النوافذ", f"{len(feature_frame):,}")
+        c2.metric("عدد الفئات", str(feature_frame[label_col].nunique()))
+        c3.metric("عدد الخصائص", str(len(selected_model_features)))
+        st.download_button(
+            "تنزيل مجموعة الخصائص CSV",
+            feature_frame.to_csv(index=False).encode("utf-8-sig"),
+            "semg_features.csv",
+            "text/csv",
+        )
+
+        with st.expander("تحليل أولي للخصائص"):
+            counts = feature_frame[label_col].astype(str).value_counts().sort_index()
+            fig, ax = plt.subplots(figsize=(8, 3))
+            counts.plot(kind="bar", ax=ax)
+            ax.set_title("Feature windows per class")
+            ax.set_xlabel("Class")
+            ax.set_ylabel("Windows")
+            ax.tick_params(axis="x", labelrotation=35)
+            st.pyplot(fig, use_container_width=True)
+            plt.close(fig)
+            if len(selected_model_features) >= 2:
+                corr = feature_frame[selected_model_features[:20]].corr(numeric_only=True)
+                fig, ax = plt.subplots(figsize=(8, 6))
+                im = ax.imshow(corr.to_numpy(), vmin=-1, vmax=1, aspect="auto")
+                ax.set_xticks(range(len(corr.columns)), corr.columns, rotation=70, ha="right")
+                ax.set_yticks(range(len(corr.index)), corr.index)
+                ax.set_title("Feature correlation")
+                fig.colorbar(im, ax=ax)
+                fig.tight_layout()
+                st.pyplot(fig, use_container_width=True)
+                plt.close(fig)
+
+        st.divider()
+        st.subheader("7. تجارب KNN وPNN")
+        split_strategy = "تقسيم طبقي للعينات" if not split_groups else "تقسيم مستقل حسب: " + ", ".join(split_groups)
+        if not split_groups:
+            st.warning(
+                "لا توجد مجموعة فصل مستقلة مختارة. سيستخدم التطبيق تقسيمًا طبقيًا على مستوى النوافذ، "
+                "وقد لا يكون مناسبًا للنوافذ المتداخلة أو لاختبار التعميم على أشخاص جدد."
+            )
+        else:
+            st.info("ستبقى جميع النوافذ ذات معرّف المجموعة نفسه في قسم واحد فقط.")
+        experiment_key = (
+            file_token, tuple(selected_model_features), label_col, tuple(split_groups),
+            test_size, val_size, seed, tuning_mode, manual_k, manual_sigma, pnn_prior,
+        )
+        if st.session_state.get("experiment_token") != experiment_key:
+            st.session_state.pop("saved_experiment", None)
+            st.session_state.pop("saved_figures", None)
+            st.session_state.pop("saved_report_payload", None)
+            st.session_state["experiment_token"] = experiment_key
+        try:
+            train_df, val_df, test_df = split_data(
+                feature_frame, selected_model_features, label_col, split_groups,
+                float(test_size), float(val_size), int(seed),
+            )
+            counts = {
+                "train": len(train_df),
+                "validation": len(val_df),
+                "test": len(test_df),
+            }
+            st.write(
+                f"Training: **{len(train_df):,}** · Validation: **{len(val_df):,}** · "
+                f"Test: **{len(test_df):,}**"
+            )
+            st.caption("يُختار K وσ من Validation فقط، ثم يُقيّم الإعداد المختار على Test مرة واحدة.")
+            if st.button("تنفيذ التجربة وتقييم الاختبار النهائي", type="primary"):
+                result = run_experiment(
+                    train_df, val_df, test_df, selected_model_features, label_col,
+                    manual_k, manual_sigma, pnn_prior,
+                    tuning_mode == "بحث تلقائي باستخدام Validation",
+                    seed,
+                )
+                figures = build_figures(
+                    st.session_state.get("processed_raw", raw_frame),
+                    feature_frame, label_col, selected_model_features, result,
+                    channels, preprocessing_info.get("sampling_rate_hz") or 0.0,
+                )
+                dataset_report = dict(dataset_info)
+                dataset_report["feature_rows"] = int(len(feature_frame))
+                dataset_report["classes"] = sorted(feature_frame[label_col].astype(str).unique().tolist())
+                payload = make_report_payload(
+                    dataset_report, preprocessing_info, counts,
+                    split_strategy, selected_model_features, seed, result,
+                )
+                st.session_state["saved_experiment"] = result
+                st.session_state["saved_figures"] = figures
+                st.session_state["saved_report_payload"] = payload
+                st.success("اكتملت التجربة. النتائج التالية محسوبة على مجموعة الاختبار المنفصلة.")
+        except Exception as exc:
+            st.error(f"تعذر إعداد/تشغيل التجربة: {exc}")
+
+        result = st.session_state.get("saved_experiment")
+        if result is not None:
+            st.subheader("نتائج الاختبار النهائي")
+            st.dataframe(
+                pd.DataFrame([
+                    {"Model": m, **result["test_metrics"][m]}
+                    for m in ("KNN", "PNN")
+                ]),
+                use_container_width=True,
+            )
+            m1, m2, m3, m4 = st.columns(4)
+            m1.metric("KNN Accuracy", f"{result['test_metrics']['KNN']['Accuracy']:.2%}")
+            m2.metric("PNN Accuracy", f"{result['test_metrics']['PNN']['Accuracy']:.2%}")
+            m3.metric("KNN Macro-F1", f"{result['test_metrics']['KNN']['Macro-F1']:.2%}")
+            m4.metric("PNN Macro-F1", f"{result['test_metrics']['PNN']['Macro-F1']:.2%}")
+            st.write(
+                f"المعلمات المعتمدة بعد Validation: K={result['parameters']['knn_k']}، "
+                f"σ={result['parameters']['pnn_sigma']}، prior={result['parameters']['pnn_prior']}."
+            )
+            with st.expander("سجل ضبط المعلمات — Validation"):
+                st.dataframe(result["tuning"], use_container_width=True)
+            with st.expander("المقاييس التفصيلية حسب الحركة"):
+                for model_name, table in result["per_class"].items():
+                    st.markdown(f"**{model_name}**")
+                    st.dataframe(pd.DataFrame(table).T, use_container_width=True)
+            st.subheader("الرسوم العلمية")
+            figures = st.session_state.get("saved_figures", [])
+            for start in range(0, len(figures), 2):
+                cols = st.columns(2)
+                for col, figure in zip(cols, figures[start:start+2]):
+                    with col:
+                        st.image(figure["png"], caption=figure["caption_en"], use_container_width=True)
+                        st.caption(figure["caption_ar"])
+            st.download_button(
+                "تنزيل تنبؤات الاختبار CSV",
+                result["predictions"].to_csv(index=False).encode("utf-8-sig"),
+                "final_test_predictions.csv",
+                "text/csv",
+            )
+            st.download_button(
+                "تنزيل نتائج ضبط المعلمات CSV",
+                result["tuning"].to_csv(index=False).encode("utf-8-sig"),
+                "validation_tuning.csv",
+                "text/csv",
+            )
+            if dataset_info.get("is_synthetic"):
+                st.error(
+                    "هذه تجربة ببيانات اصطناعية. لا تستخدم مقاييسها أو رسومها كدليل تجريبي في مشروع التخرج."
+                )
+            else:
+                st.success(
+                    "النتائج مرتبطة بملف البيانات وبصمته وإعدادات التجربة المسجلة. "
+                    "تحقق من بروتوكول التقسيم ومصدر البيانات قبل اعتمادها أكاديميًا."
+                )
+
+            st.divider()
+            st.subheader("8. توليد تقرير مشروع التخرج")
+            st.write(
+                "ينشئ التطبيق فصلًا للبيانات والمعالجة وتصميم التجربة والنتائج والمناقشة وقابلية إعادة التجربة. "
+                "لا يخترع مراجع أو نتائج أو قيم دلالة إحصائية."
+            )
+            payload = st.session_state.get("saved_report_payload")
+            try:
+                docx_report, pdf_report = build_thesis_reports(payload, figures)
+                d1, d2 = st.columns(2)
+                with d1:
+                    st.download_button(
+                        "تنزيل تقرير Word ثنائي اللغة",
+                        docx_report,
+                        "sEMG_thesis_report_bilingual.docx",
+                        "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                        use_container_width=True,
+                    )
+                with d2:
+                    st.download_button(
+                        "تنزيل تقرير PDF ثنائي اللغة",
+                        pdf_report,
+                        "sEMG_thesis_report_bilingual.pdf",
+                        "application/pdf",
+                        use_container_width=True,
+                    )
+                json_summary = {
+                    "dataset": payload["dataset"],
+                    "preprocessing": payload["preprocessing"],
+                    "split": payload["split"],
+                    "features": payload["features"],
+                    "parameters": payload["parameters"],
+                    "test_metrics": payload["test_metrics"],
+                    "per_class": payload["per_class"],
+                    "seed": payload["seed"],
+                    "generated_at": payload["generated_at"],
+                }
+                st.download_button(
+                    "تنزيل سجل التجربة JSON لإعادة الإنتاج",
+                    json.dumps(json_summary, ensure_ascii=False, indent=2).encode("utf-8"),
+                    "experiment_provenance.json",
+                    "application/json",
+                )
+                figure_zip = io.BytesIO()
+                with zipfile.ZipFile(figure_zip, "w", zipfile.ZIP_DEFLATED) as archive:
+                    for figure in figures:
+                        archive.writestr(f"{figure['name']}.png", figure["png"])
+                st.download_button(
+                    "تنزيل جميع الرسوم PNG بدقة 300 DPI",
+                    figure_zip.getvalue(),
+                    "semg_scientific_figures.zip",
+                    "application/zip",
+                )
+            except Exception as exc:
+                st.error(f"تعذر إنشاء ملفات التقرير: {exc}")
+else:
+    st.markdown("### ابدأ برفع ملف MAT أو CSV من الشريط الجانبي")
     st.markdown(
-        "- **MAV:** متوسط القيمة المطلقة للإشارة.\n"
-        "- **RMS:** الجذر التربيعي لمتوسط مربعات الإشارة.\n"
-        "- **WL:** مجموع الفروق المطلقة بين العينات المتتالية.\n"
-        "- **STD:** الانحراف المعياري.\n"
-        "- **IEMG:** مجموع القيم المطلقة.\n"
-        "- **VAR:** التباين.\n"
-        "- **ZC:** عدد عبور الصفر وفق عتبة.\n"
-        "- **SSC:** عدد تغيّر اتجاه الميل وفق عتبة."
+        "- **NinaPro / MAT:** اختر مصفوفة sEMG ومتغير الفئة مثل restimulus أو stimulus، ثم راجع متغيرات التكرار.\n"
+        "- **EMG خاص / MAT أو CSV خام:** حدد عمود الفئة والقنوات ومعرّفات التسجيل.\n"
+        "- **CSV بخصائص مستخرجة:** استخدمه مباشرةً مع عمود الفئة ومعرّف الشخص/التسجيل عند توفره.\n"
+        "- **البيانات الاصطناعية:** لاختبار أن البرنامج يعمل فقط، وليست لنتائج مشروع التخرج."
     )
-with st.expander("المنهجية والحدود"):
+
+with st.expander("تعريفات الخصائص والحدود المنهجية"):
     st.markdown(
-        "1. KNN يعتمد تصويت أقرب K عينات بعد تقييس الخصائص.\n"
-        "2. PNN يستخدم نواة Gaussian/Parzen؛ وتتحكم σ في عرض النواة.\n"
-        "3. يتعلم StandardScaler من التدريب فقط، ثم يطبق على التحقق والاختبار.\n"
-        "4. لا يطبق هذا الإصدار Band-pass أو Notch filtering أو إزالة artifacts تلقائيًا.\n"
-        "5. يجب ترتيب الإشارات زمنيًا واختيار معرّف مستقل لكل تسجيل حتى لا تتجاوز النوافذ حدوده.\n"
-        "6. اختر K وσ باستخدام Validation فقط. لا تعاود ضبطهما بناءً على Test.\n"
-        "7. البيانات الافتراضية وملف العينة لا تصلح نتائجها للاستنتاجات العلمية عن sEMG."
+        """
+        **الخصائص:** MAV متوسط القيمة المطلقة، RMS الجذر التربيعي لمتوسط المربعات، WL طول الشكل الموجي،
+        STD الانحراف المعياري، IEMG مجموع القيم المطلقة، VAR التباين، ZC عبور الصفر، وSSC تغيّر إشارة الميل.
+
+        **الحدود:** لا يقرأ التطبيق بنية كل قاعدة MATLAB تلقائيًا دون مراجعة المتغيرات؛ يجب التأكد من معنى متغير
+        الفئة ومعدل أخذ العينات ووحدة الإشارة وترتيب العينات. لا تُطبّق المرشحات تلقائيًا. لا تُستخدم مجموعة
+        الاختبار لضبط المعلمات. لا يُعد تقسيم الصفوف بديلًا عن التقسيم حسب الشخص عندما يكون سؤال البحث هو
+        التعميم على أشخاص جدد.
+        """
     )
-st.caption("محاكي تعليمي — راجع README_AR.md لتعليمات إعداد البيانات والاستخدام العلمي.")
+st.caption("sEMG Scientific Lab — نتائج قابلة للتتبع، مع فصل واضح بين البيانات المقاسة والبيانات الاصطناعية.")
