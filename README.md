@@ -87,6 +87,29 @@ After a successful final test run, the application can export:
 
 The report covers dataset scope, preprocessing/feature extraction, experiment design, results, discussion, and reproducibility. It does not generate unverified literature references, p-values, confidence intervals, or claims of statistical significance. Add a verified literature review and cite the original dataset and methods before submitting a thesis.
 
+## Enhanced workspace: dataset overview and cross-subject evaluation
+
+The refreshed interface provides a dataset overview with feature-window, class, participant, and recording counts; a participant-by-class distribution table; and checks for missing numeric feature values and fully duplicated rows. Rows are never removed automatically.
+
+### Leave-One-Subject-Out (LOSO)
+
+- Select **Cross-subject evaluation (LOSO)** after extracting features or uploading a feature table.
+- Choose a participant identifier such as subject_id and at least one independent recording identifier such as recording_id.
+- Each participant is held out once for testing; all remaining participants form the training pool.
+- KNN K and PNN Sigma are tuned on a recording-disjoint validation subset drawn only from the training pool.
+- StandardScaler is fitted on training data only. The held-out participant is excluded from scaling, fitting, and hyperparameter tuning.
+- Every participant must contain the same gesture classes, and enough independent recordings per class must exist to form validation without overlap.
+- The app exports predictions, participant-level metrics, and validation tuning logs as CSV.
+
+**Methodological caution:** With only two participants, LOSO produces only two directional folds. Treat these scores as preliminary descriptive results, not reliable evidence of population-level generalization or a basis for statistical significance testing. Increase participant and recording counts before making broad claims.
+
+### Interface improvements
+
+- A clearer visual hierarchy and research-workspace header.
+- Dataset overview and participant-by-class distribution.
+- Separate standard and cross-subject evaluation workflows.
+- Methodological warnings for missing identifiers or incomplete participant class coverage.
+
 ## Limitations
 
 - This is not a medical diagnostic or clinical decision tool.
