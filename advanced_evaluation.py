@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import numpy as np
 import pandas as pd
-from sklearn.model_selection import GroupShuffleSplit
+from sklearn.model_selection import StratifiedGroupKFold
 
 from experiments import run_experiment
 
@@ -19,32 +19,44 @@ def _grouped_train_validation_split(
     groups: np.ndarray,
     validation_size: float,
     seed: int,
-    attempts: int = 300,
-) -> tuple[pd.DataFrame, pd.DataFrame]:
+    attempts: int = 100,
+) -> tuple[pd.DataFrame, pd.DataFrame, int]:
+    """Make class-balanced folds while keeping every recording intact."""
     labels = frame[label_col].astype(str).to_numpy()
     classes = set(np.unique(labels))
-    if len(np.unique(groups)) < 3:
-        raise ValueError(
-            "يلزم وجود ثلاثة تسجيلات مستقلة على الأقل ضمن بيانات التدريب "
-            "لإنشاء تدريب وتحقق دون فصل النوافذ المرتبطة."
-        )
-    splitter = GroupShuffleSplit(n_splits=1, test_size=validation_size)
-    indices = np.arange(len(frame))
-    for offset in range(attempts):
-        train_idx, val_idx = next(
-            GroupShuffleSplit(
-                n_splits=1,
-                test_size=validation_size,
-                random_state=seed + offset,
-            ).split(indices, labels, groups)
-        )
-        if set(labels[train_idx]) == classes and set(labels[val_idx]) == classes:
-            return frame.iloc[train_idx].copy(), frame.iloc[val_idx].copy()
-    raise ValueError(
-        "تعذر إنشاء قسم تحقق يحتوي جميع الفئات مع إبقاء كل تسجيل مستقلًا. "
-        "تأكد من وجود تسجيلين أو أكثر لكل فئة في بيانات التدريب."
+    group_counts = (
+        pd.DataFrame({"label": labels, "group": groups})
+        .groupby("label")["group"]
+        .nunique()
     )
+    min_groups_per_class = int(group_counts.min())
+    if min_groups_per_class < 2:
+        raise ValueError(
+            "يلزم تسجيلان مستقلان على الأقل لكل فئة في بيانات التدريب "
+            "حتى يمكن إنشاء Validation دون تسرب."
+        )
 
+    target_folds = max(2, int(round(1.0 / validation_size)))
+    n_splits = min(5, target_folds, min_groups_per_class)
+    for offset in range(attempts):
+        splitter = StratifiedGroupKFold(
+            n_splits=n_splits,
+            shuffle=True,
+            random_state=seed + offset,
+        )
+        for train_idx, val_idx in splitter.split(
+            np.zeros((len(frame), 1)), labels, groups
+        ):
+            if set(labels[train_idx]) == classes and set(labels[val_idx]) == classes:
+                train_groups = set(groups[train_idx])
+                val_groups = set(groups[val_idx])
+                if train_groups.isdisjoint(val_groups):
+                    return frame.iloc[train_idx].copy(), frame.iloc[val_idx].copy(), n_splits
+
+    raise ValueError(
+        "تعذر إنشاء قسم تحقق متوازن يحافظ على استقلال التسجيلات. "
+        "أضف تسجيلات مستقلة لكل فئة أو راجع توزيعها."
+    )
 
 def run_cross_subject_evaluation(
     feature_frame: pd.DataFrame,
@@ -130,7 +142,7 @@ def run_cross_subject_evaluation(
             )
 
         group_ids = _recording_groups(pool, subject_col, recording_cols)
-        train, validation = _grouped_train_validation_split(
+        train, validation, validation_folds = _grouped_train_validation_split(
             pool,
             label_col,
             group_ids,
@@ -157,6 +169,8 @@ def run_cross_subject_evaluation(
             "training_subjects": held_subjects,
             "train_windows": int(len(train)),
             "validation_windows": int(len(validation)),
+            "validation_fraction": float(len(validation) / (len(train) + len(validation))),
+            "validation_folds": int(validation_folds),
             "test_windows": int(len(test)),
             "classes": sorted(all_classes),
             "parameters": result["parameters"],
