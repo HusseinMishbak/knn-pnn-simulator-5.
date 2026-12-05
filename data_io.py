@@ -14,7 +14,7 @@ def _store_numeric(out: dict[str, np.ndarray], name: str, value: Any) -> None:
         arr = np.asarray(value)
     except Exception:
         return
-    if arr.dtype.kind in "biufc" and arr.size:
+    if arr.dtype.kind in "biufcUS" and arr.size:
         out[name] = np.squeeze(arr)
 
 
@@ -142,7 +142,7 @@ def build_emg_frame(
     for name in group_names:
         frame[name] = np.asarray(variables[name]).reshape(-1)
     frame.insert(0, "sample_index", np.arange(n_samples, dtype=np.int64))
-    frame[label_name] = frame[label_name].astype(str)
+    frame[label_name] = frame[label_name].astype(str).str.strip()
     return frame, channel_names
 
 

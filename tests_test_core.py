@@ -131,6 +131,16 @@ class CoreTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "تسمية الحركة"):
             build_emg_frame_with_file_label(variables, "emg", "  ")
 
+    def test_mat_reader_preserves_string_gesture_labels(self):
+        buffer = io.BytesIO()
+        labels = np.array(["Resting"] * 10 + ["Fist"] * 10, dtype="U12")
+        signal = np.arange(60, dtype=float).reshape(20, 3)
+        savemat(buffer, {"emg": signal, "gesture_label": labels.reshape(-1, 1)})
+        variables = load_mat_variables(buffer.getvalue())
+        self.assertIn("gesture_label", variables)
+        frame, _ = build_emg_frame(variables, "emg", "gesture_label")
+        self.assertEqual(frame["gesture_label"].tolist(), labels.tolist())
+
     def test_mat_loader_rejects_unlabelled_signal_alignment(self):
         buffer = io.BytesIO()
         savemat(buffer, {"emg": np.ones((100, 8)), "label": np.ones(90)})

@@ -23,6 +23,7 @@ from advanced_evaluation import run_cross_subject_evaluation
 from data_sources import load_zip_csv_dataset, clean_raw_dataset, audit_raw_dataset
 from reporting import build_thesis_reports
 from experiment_design import recommend_experiment_design
+from gesture_labels import infer_recording_gesture
 from signal_processing import preprocess_emg
 
 st.set_page_config(
@@ -507,64 +508,92 @@ if mode in ("NinaPro / MATLAB MAT", "بيانات EMG خاصة / MATLAB MAT"):
                 n_samples, n_channels = signal.shape
                 vector_candidates = aligned_vector_variables(variables, n_samples)
 
-                label_defaults = [n for n in vector_candidates if n.split(".")[-1].lower() == "restimulus"]
-                if not label_defaults:
-                    label_defaults = [n for n in vector_candidates if n.split(".")[-1].lower() == "stimulus"]
+                preferred_label_names = {
+                    "restimulus", "stimulus", "gesture", "gesture_label", "gesturelabel",
+                    "label", "labels", "class", "class_label", "classlabel", "target",
+                    "targets", "movement", "movement_label", "activity", "activity_label",
+                    "gesture_id", "class_id", "movement_id", "activity_id",
+                }
+                label_defaults = [
+                    name for name in vector_candidates
+                    if name.split(".")[-1].strip("_").lower() in preferred_label_names
+                ]
+                label_defaults.sort(
+                    key=lambda name: (
+                        0 if name.split(".")[-1].lower() == "restimulus" else
+                        1 if name.split(".")[-1].lower() == "stimulus" else 2
+                    )
+                )
 
+                label_options = ["اكتشاف تلقائي لكل تسجيل"]
                 if vector_candidates:
-                    label_source = st.radio(
-                        "مصدر تسمية الحركة",
-                        ["متغير فئة داخل MAT", "تسمية يدوية لكل ملف"],
-                        index=0,
-                        horizontal=True,
-                        key=f"mat_label_source_{upload_token[:12]}",
-                    )
-                else:
-                    label_source = "تسمية يدوية لكل ملف"
-                    st.warning(
-                        f"لم أعثر على متجه فئة أو متغير مقاطع بمحاذاة {n_samples:,} عينة "
-                        "في الملف الأول. يمكنك استخدام التسمية اليدوية فقط إذا كان كل ملف MAT "
-                        "يحتوي تسجيلًا كاملًا لحركة واحدة."
-                    )
-                    inventory_rows = []
-                    for variable_name, variable_value in variables.items():
-                        array = np.asarray(variable_value)
-                        inventory_rows.append({
-                            "المتغير": variable_name,
-                            "الشكل": " × ".join(str(dim) for dim in array.shape) or "قيمة مفردة",
-                            "الأبعاد": int(array.ndim),
-                            "عدد العناصر": int(array.size),
-                            "النوع": str(array.dtype),
-                        })
-                    with st.expander("فحص بنية متغيرات ملف MAT", expanded=True):
-                        st.dataframe(
-                            pd.DataFrame(inventory_rows),
-                            use_container_width=True,
-                            hide_index=True,
-                        )
-                        st.caption(
-                            "يعرض هذا الجدول ما قرأه المستورد فعليًا. لا تُحوّل أسماء المتغيرات "
-                            "أو أسماء الملفات تلقائيًا إلى تسميات حركات."
-                        )
+                    label_options.append("اختيار متغير فئة داخل MAT")
+                label_options.append("تعيين يدوي لكل تسجيل")
+                label_source = st.radio(
+                    "طريقة تعيين فئة الحركة",
+                    label_options,
+                    index=0,
+                    horizontal=True,
+                    key=f"mat_label_source_{upload_token[:12]}",
+                )
 
                 label_name = None
-                if label_source == "متغير فئة داخل MAT":
+                if label_source == "اختيار متغير فئة داخل MAT":
                     label_name = st.selectbox(
                         "متغير تسمية الحركة (Gesture label)",
-                        vector_candidates,
-                        index=vector_candidates.index(label_defaults[0]) if label_defaults else 0,
+                        label_defaults or vector_candidates,
+                        index=0,
                         key=f"mat_label_{upload_token[:12]}",
+                        help=(
+                            "اختر متجهًا يحتوي تسمية الحركة لكل عينة، مثل restimulus أو stimulus. "
+                            "لا تختَر repetition أو رقم التسجيل بوصفه فئة حركة."
+                        ),
                     )
                     label_col = label_name
                     preprocessing_info["label_variable"] = label_col
-                    preprocessing_info["label_source"] = "MAT sample-aligned variable"
+                    preprocessing_info["label_source"] = "MAT sample-aligned variable (user selected)"
+                elif label_source == "اكتشاف تلقائي لكل تسجيل":
+                    if label_defaults:
+                        label_name = label_defaults[0]
+                        label_col = label_name
+                        preprocessing_info["label_variable"] = label_col
+                        preprocessing_info["label_source"] = "MAT sample-aligned label (auto-detected)"
+                        st.success(
+                            f"تم التعرف تلقائيًا على متجه الفئة «{label_name}»؛ "
+                            "سيستخدم المختبر التسمية الموجودة لكل عينة."
+                        )
+                    else:
+                        label_col = "gesture_label"
+                        preprocessing_info["label_variable"] = label_col
+                        preprocessing_info["label_source"] = "automatic file-level gesture inference"
+                        st.info(
+                            "سيحاول المختبر اكتشاف الحركة من اسم الملف، أو من متغير فئة مفرد داخل MAT، "
+                            "أو من اسم متغير الإشارة مثل cyl_ch1. يمكنك مراجعة النتائج وتعديلها قبل الاستيراد."
+                        )
+                        if not vector_candidates:
+                            inventory_rows = []
+                            for variable_name, variable_value in variables.items():
+                                array = np.asarray(variable_value)
+                                inventory_rows.append({
+                                    "المتغير": variable_name,
+                                    "الشكل": " × ".join(str(dim) for dim in array.shape) or "قيمة مفردة",
+                                    "الأبعاد": int(array.ndim),
+                                    "عدد العناصر": int(array.size),
+                                    "النوع": str(array.dtype),
+                                })
+                            with st.expander("فحص بنية متغيرات ملف MAT", expanded=False):
+                                st.dataframe(
+                                    pd.DataFrame(inventory_rows),
+                                    use_container_width=True,
+                                    hide_index=True,
+                                )
                 else:
                     label_col = "gesture_label"
                     preprocessing_info["label_variable"] = label_col
                     preprocessing_info["label_source"] = "manual file-level class label"
-                    st.info(
-                        "أدخل اسم الحركة الحقيقي لكل ملف. لا تستخدم هذا الخيار إذا كان الملف "
-                        "يحتوي عدة حركات متعاقبة؛ في هذه الحالة يلزم متجه تسمية لكل عينة."
+                    st.warning(
+                        "أدخل فئة كل تسجيل يدويًا. استخدم ذلك فقط إذا كان كل ملف يحتوي حركة واحدة طوال التسجيل؛ "
+                        "أما الملفات متعددة الحركات فتحتاج متجه فئة لكل عينة."
                     )
 
                 group_candidates = [name for name in vector_candidates if name != label_name]
@@ -598,27 +627,72 @@ if mode in ("NinaPro / MATLAB MAT", "بيانات EMG خاصة / MATLAB MAT"):
 
                 manual_labels = {}
                 labels_complete = True
-                if label_source == "تسمية يدوية لكل ملف":
+                if label_name is None:
+                    proposed_labels = []
+                    for file_index, (filename, payload) in enumerate(file_payloads):
+                        file_variables = cached_load_mat(payload)
+                        if label_source == "اكتشاف تلقائي لكل تسجيل":
+                            inferred_label, inference_source = infer_recording_gesture(
+                                filename, signal_name, file_variables
+                            )
+                        else:
+                            inferred_label, inference_source = None, "إدخال يدوي"
+                        proposed_labels.append({
+                            "رقم التسجيل": file_index + 1,
+                            "اسم الملف": filename,
+                            "فئة الحركة": inferred_label or "",
+                            "مصدر الاكتشاف": inference_source,
+                        })
+
                     st.markdown("**تعيين فئة الحركة لكل تسجيل**")
-                    for file_index, (filename, _) in enumerate(file_payloads):
-                        value = st.text_input(
-                            f"الحركة المسجلة في الملف: {filename}",
-                            value="",
-                            key=f"mat_file_label_{upload_token[:12]}_{file_index}",
-                            placeholder="مثال: Resting أو Fist",
-                        ).strip()
-                        manual_labels[filename] = value
-                    labels_complete = all(manual_labels.values())
+                    if label_source == "اكتشاف تلقائي لكل تسجيل":
+                        auto_count = sum(bool(row["فئة الحركة"]) for row in proposed_labels)
+                        st.caption(
+                            f"اكتُشفت فئة تلقائيًا في {auto_count} من أصل {len(proposed_labels)} تسجيلات. "
+                            "الخانة قابلة للتعديل للتصحيح، ويمكنك استكمال التسجيلات غير المحددة."
+                        )
+                    mapping_df = st.data_editor(
+                        pd.DataFrame(proposed_labels),
+                        hide_index=True,
+                        use_container_width=True,
+                        disabled=["رقم التسجيل", "اسم الملف", "مصدر الاكتشاف"],
+                        key=f"mat_gesture_mapping_{upload_token[:12]}_{signal_name}",
+                        num_rows="fixed",
+                        column_config={
+                            "فئة الحركة": st.column_config.TextColumn(
+                                "فئة الحركة",
+                                help="تُملأ تلقائيًا عند وجود دليل واضح؛ راجعها وعدّلها إذا لزم الأمر.",
+                            )
+                        },
+                    )
+                    manual_labels = {
+                        int(row["رقم التسجيل"]) - 1: (str(row["فئة الحركة"]).strip() if pd.notna(row["فئة الحركة"]) else "")
+                        for _, row in mapping_df.iterrows()
+                    }
+                    labels_complete = (
+                        len(manual_labels) == len(file_payloads)
+                        and all(manual_labels.get(index, "") for index in range(len(file_payloads)))
+                    )
                     if not labels_complete:
-                        st.warning("أدخل تسمية الحركة لكل ملف قبل متابعة الاستيراد.")
-                    else:
+                        unresolved = [
+                            file_payloads[index][0]
+                            for index in range(len(file_payloads))
+                            if not manual_labels.get(index, "")
+                        ]
+                        st.warning(
+                            "تعذر اكتشاف فئة بعض التسجيلات تلقائيًا. أكمل الخانات الفارغة فقط: "
+                            + "، ".join(unresolved)
+                        )
+                    elif label_source == "اكتشاف تلقائي لكل تسجيل":
+                        st.success("تم تعيين فئات الحركة تلقائيًا لجميع التسجيلات. راجع الجدول قبل المتابعة.")
+                    if labels_complete:
                         file_token = sha256_bytes(
-                            token_payload + b"\0manual-labels\0" +
+                            token_payload + b"\0recording-labels\0" +
                             json.dumps(manual_labels, ensure_ascii=False, sort_keys=True).encode("utf-8")
                         )
                         if len(set(manual_labels.values())) < 2:
                             st.warning(
-                                "جميع الملفات تحمل الفئة نفسها. يمكن فحص الإشارة واستخراج خصائصها، "
+                                "جميع التسجيلات تحمل الفئة نفسها. يمكن فحص الإشارة واستخراج خصائصها، "
                                 "لكن تدريب KNN وPNN يتطلب فئتين حقيقيتين على الأقل."
                             )
 
@@ -655,11 +729,11 @@ if mode in ("NinaPro / MATLAB MAT", "بيانات EMG خاصة / MATLAB MAT"):
                     key=f"mat_channels_{upload_token[:12]}",
                 )
 
-                if channel_indices and (label_source == "متغير فئة داخل MAT" or labels_complete):
+                if channel_indices and (label_name is not None or labels_complete):
                     frames = []
                     subjects = []
                     frequencies = []
-                    for filename, payload in file_payloads:
+                    for file_index, (filename, payload) in enumerate(file_payloads):
                         file_variables = cached_load_mat(payload)
                         if signal_name not in file_variables:
                             available = ", ".join(file_variables.keys()) or "لا توجد متغيرات رقمية"
@@ -678,7 +752,7 @@ if mode in ("NinaPro / MATLAB MAT", "بيانات EMG خاصة / MATLAB MAT"):
                             )
                         else:
                             frame_i, channel_names_i = build_emg_frame_with_file_label(
-                                file_variables, signal_name, manual_labels[filename],
+                                file_variables, signal_name, manual_labels[file_index],
                                 selected_segment_variables, channel_indices,
                                 label_column="gesture_label",
                             )
