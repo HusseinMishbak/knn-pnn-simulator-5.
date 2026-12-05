@@ -592,8 +592,10 @@ if raw_frame is not None:
                 min_value=0.0, value=float(preprocessing_info.get("sampling_rate_hz") or 0.0), step=10.0,
                 help="لا تفعّل المرشحات قبل إدخال تردد أخذ العينات الصحيح من وصف قاعدة البيانات أو جهاز التسجيل.",
             )
-            low_cut = st.number_input("الحد الأدنى للمرشح (Hz)", min_value=0.1, value=20.0, step=1.0)
-            high_cut = st.number_input("الحد الأعلى للمرشح (Hz)", min_value=0.2, value=450.0, step=5.0)
+            default_low_cut = min(20.0, max(0.5, filter_rate * 0.05)) if filter_rate > 0 else 20.0
+            default_high_cut = min(450.0, filter_rate * 0.45) if filter_rate > 0 else 450.0
+            low_cut = st.number_input("الحد الأدنى للمرشح (Hz)", min_value=0.1, value=float(default_low_cut), step=1.0)
+            high_cut = st.number_input("الحد الأعلى للمرشح (Hz)", min_value=0.2, value=float(default_high_cut), step=5.0)
             notch_choice = st.selectbox("Notch filter", ["بدون", "50 Hz", "60 Hz"])
             filter_order = st.slider("رتبة Butterworth", 1, 8, 4)
         processing_config_token = (file_token, label_col, tuple(excluded_labels), tuple(channels), tuple(segment_cols),
