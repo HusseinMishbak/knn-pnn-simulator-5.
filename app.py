@@ -1281,7 +1281,8 @@ if raw_frame is not None:
             tuple(sorted(excluded_labels)),
             st.session_state.get("cleaning_config_token"),
         )
-        if st.session_state.get("complete_workflow_token") != complete_workflow_key:
+        existing_complete_key = st.session_state.get("complete_workflow_token")
+        if existing_complete_key is not None and existing_complete_key != complete_workflow_key:
             for stale_key in (
                 "complete_workflow_token", "complete_workflow_run",
                 "saved_features", "saved_experiment", "saved_figures",
@@ -1344,7 +1345,6 @@ if raw_frame is not None:
                 st.session_state["processed_raw"] = workflow["processed_raw"]
                 st.session_state["processing_token"] = file_token
                 st.session_state["preprocessing_meta"] = dict(preprocessing_info)
-                st.session_state["cleaned_raw"] = workflow["processed_raw"]
                 st.session_state["cleaning_log"] = workflow["cleaning_log"]
                 st.session_state["saved_features"] = workflow["features"]
                 st.session_state["features_label"] = workflow["label_column"]
