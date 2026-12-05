@@ -87,6 +87,26 @@ After a successful final test run, the application can export:
 
 The report covers dataset scope, preprocessing/feature extraction, experiment design, results, discussion, and reproducibility. It does not generate unverified literature references, p-values, confidence intervals, or claims of statistical significance. Add a verified literature review and cite the original dataset and methods before submitting a thesis.
 
+## Import a compressed dataset (ZIP)
+
+Multiple raw CSV recordings can be imported in one ZIP archive:
+
+1. Select **ZIP — raw CSV collection** as the data source.
+2. Upload a ZIP archive containing CSV files. Recommended filenames follow patterns such as:
+   - \`P1_G1_Resting_R01.csv\`
+   - \`P1_G2_Fist_R02.csv\`
+   - \`P2_G3_Fist_With_Wrist_Flexion_R16.csv\`
+3. The lab checks each file's schema, row count, missing values, fully duplicated rows, non-numeric cells, and the continuity of a time or sample-index column when present.
+4. When metadata columns are absent, subject_id, gesture_label, and recording_id can be inferred from the standard filename pattern. Existing values are checked against the filename; conflicts are rejected rather than silently relabeled.
+5. All CSV members must have the same column schema. Re-export files with a consistent schema before merging when they differ.
+6. Review the per-file audit, then select EMG channels, recording boundaries, and split groups.
+7. Create a separate cleaned copy when needed. Non-numeric and infinite signal values can be marked missing; fully duplicated rows and rows missing critical fields can be removed only through explicit options.
+8. Download the merged pre-cleaning data, cleaned copy, file audit, and cleaning log.
+
+**Security and research integrity:** CSV members are read in memory and are not extracted to the filesystem. The loader enforces limits on member count, individual size, total uncompressed size, and compression ratio; unsafe paths, symlinks, and encrypted members are rejected. Missing values are never imputed or interpolated. Rows are removed only when the corresponding option is selected. The uploaded source archive is never modified.
+
+**Currently supported ZIP members:** raw CSV files. MAT files and nested ZIP files are not loaded through this route; use the existing MAT importer or extract the archive locally and upload MAT files individually.
+
 ## Enhanced workspace: dataset overview and cross-subject evaluation
 
 The refreshed interface provides a dataset overview with feature-window, class, participant, and recording counts; a participant-by-class distribution table; and checks for missing numeric feature values and fully duplicated rows. Rows are never removed automatically.
