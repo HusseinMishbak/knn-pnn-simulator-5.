@@ -261,6 +261,7 @@ channels = []
 segment_cols = []
 split_groups = []
 metadata_cols = []
+subject_variable = None
 dataset_info = {}
 preprocessing_info = {
     "sampling_rate_hz": None,
@@ -598,7 +599,8 @@ if raw_frame is not None:
             high_cut = st.number_input("الحد الأعلى للمرشح (Hz)", min_value=0.2, value=float(default_high_cut), step=5.0)
             notch_choice = st.selectbox("Notch filter", ["بدون", "50 Hz", "60 Hz"])
             filter_order = st.slider("رتبة Butterworth", 1, 8, 4)
-        processing_config_token = (file_token, label_col, tuple(excluded_labels), tuple(channels), tuple(segment_cols),
+        processing_config_token = (file_token, label_col, subject_variable, tuple(excluded_labels),
+                                   tuple(channels), tuple(segment_cols), tuple(metadata_cols),
                                    apply_bandpass, filter_rate, low_cut, high_cut, notch_choice, filter_order)
         if st.session_state.get("processing_config_token") != processing_config_token:
             for key in ("processed_raw", "saved_features", "saved_experiment", "saved_figures",
