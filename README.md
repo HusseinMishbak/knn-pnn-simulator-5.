@@ -34,7 +34,7 @@ Open the local address displayed by Streamlit, typically http://localhost:8501.
 
 ### NinaPro / MATLAB MAT
 
-Upload the original MAT file, select the signal matrix (often named emg), select a sample-aligned gesture-label vector (for example restimulus or stimulus if present), then select repetition/recording identifiers and the channels. The app does not assume that repetition is a gesture label. The label vector must have one value per signal sample.
+Upload one or several MAT files (for example, multiple NinaPro subjects), then select the signal matrix (often named emg), select a sample-aligned gesture-label vector (for example restimulus or stimulus if present), then select repetition/recording identifiers and the channels. The app does not assume that repetition is a gesture label. The label vector must have one value per signal sample. If a scalar Subject/Subj field exists, the app adds it to each file; otherwise a standard NinaPro S-number prefix (for example S2_E2_A1.mat) can be selected as the subject identifier. Each file boundary is kept separate. The Frequency scalar is read when it is present and consistent across files.
 
 MATLAB v7.3/HDF5 support covers common numeric datasets. Complex reference-based MATLAB object graphs may require exporting the signal matrix, labels, and identifiers to a tidy CSV file first.
 
@@ -91,7 +91,7 @@ The report covers dataset scope, preprocessing/feature extraction, experiment de
 
 - This is not a medical diagnostic or clinical decision tool.
 - Automatic artifact removal and electrode-quality detection are not implemented.
-- Sampling rate and signal units are never inferred from an unknown file.
+- Sampling rate is read from a MAT Frequency field when present and consistent across uploaded files; otherwise enter and verify it manually. Signal units are never inferred from an unknown file.
 - Synthetic data results must not be presented as measured human sEMG evidence.
 - A single descriptive holdout comparison does not establish statistical significance or broad superiority.
 - Verify the meaning of stimulus, restimulus, repetition, and related variables against the exact dataset release and acquisition protocol.
