@@ -146,6 +146,47 @@ def build_emg_frame(
     return frame, channel_names
 
 
+
+def build_emg_frame_with_file_label(
+    variables: dict[str, np.ndarray],
+    signal_name: str,
+    class_label: str,
+    group_names: list[str] | tuple[str, ...] = (),
+    selected_channels: list[int] | None = None,
+    label_column: str = "gesture_label",
+) -> tuple[pd.DataFrame, list[str]]:
+    """Build a sample-level frame when one uploaded MAT file is one known class.
+
+    This is an explicit, user-supplied file-level label; it must not be inferred
+    from the filename. Use only when the whole file contains a single gesture.
+    """
+    if not str(class_label).strip():
+        raise ValueError("يجب إدخال تسمية الحركة لهذا الملف.")
+    if signal_name not in variables:
+        raise ValueError(f"متغير الإشارة غير موجود: {signal_name}")
+
+    signal = orient_signal_matrix(variables[signal_name])
+    n_samples, n_channels = signal.shape
+    vectors = aligned_vector_variables(variables, n_samples)
+    missing = [name for name in group_names if name not in vectors]
+    if missing:
+        raise ValueError("متغيرات حدود المقاطع غير متطابقة مع الإشارة: " + ", ".join(missing))
+
+    if selected_channels is None:
+        selected_channels = list(range(n_channels))
+    if not selected_channels or any(ch < 0 or ch >= n_channels for ch in selected_channels):
+        raise ValueError("اختيار القنوات غير صالح.")
+
+    channel_names = [f"ch_{ch + 1:02d}" for ch in selected_channels]
+    frame = pd.DataFrame(signal[:, selected_channels], columns=channel_names)
+    frame.insert(0, label_column, str(class_label).strip())
+    for name in group_names:
+        frame[name] = np.asarray(variables[name]).reshape(-1)
+    frame.insert(0, "sample_index", np.arange(n_samples, dtype=np.int64))
+    frame[label_column] = frame[label_column].astype(str)
+    return frame, channel_names
+
+
 def sha256_bytes(file_bytes: bytes) -> str:
     """Stable content fingerprint for experiment provenance (not an identity claim)."""
     return hashlib.sha256(file_bytes).hexdigest()
