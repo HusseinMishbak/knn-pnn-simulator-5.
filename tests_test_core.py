@@ -43,6 +43,18 @@ class CoreTests(unittest.TestCase):
         self.assertEqual(extracted["label"].tolist(), ["open", "close", "open"])
         self.assertEqual(extracted["window_start"].tolist(), [0, 16, 32])
 
+
+    def test_mad_matches_matlab_default_mean_absolute_deviation(self):
+        frame = pd.DataFrame({
+            "label": ["gesture"] * 4,
+            "ch1": [0.0, 1.0, 2.0, 3.0],
+        })
+        features = extract_features(
+            frame, "label", ["ch1"], [], 4, 4,
+            ["MAD", "ZC"], threshold=0.0
+        )
+        self.assertAlmostEqual(features.loc[0, "ch1_MAD"], 1.0)
+
     def test_group_split_no_subject_overlap(self):
         df = synthetic_data(600, 3, .7, 9)
         tr, va, te = split_data(df, ["MAV_demo", "RMS_demo", "WL_demo"], "label",
