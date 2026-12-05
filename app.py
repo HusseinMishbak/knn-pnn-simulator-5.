@@ -22,6 +22,7 @@ from experiments import run_experiment
 from advanced_evaluation import run_cross_subject_evaluation
 from data_sources import load_zip_csv_dataset, clean_raw_dataset, audit_raw_dataset
 from reporting import build_thesis_reports
+from experiment_design import recommend_experiment_design
 from signal_processing import preprocess_emg
 
 st.set_page_config(
@@ -210,6 +211,22 @@ def scalar_mat_value(variables: dict, accepted_leaf_names: set[str]):
             except (TypeError, ValueError):
                 continue
     return None, None
+
+
+def apply_auto_experiment_design():
+    """Apply the latest dataset-aware recommendation before widgets are recreated."""
+    design = st.session_state.get("auto_experiment_design")
+    if not design or design.get("status") not in {"ready", "ready_with_warning"}:
+        return
+    st.session_state["experiment_test_size"] = float(design["test_size"])
+    st.session_state["experiment_validation_size"] = float(design["validation_size"])
+    st.session_state["experiment_seed"] = int(design["seed"])
+    st.session_state["experiment_split_groups"] = list(design["split_groups"])
+    st.session_state["features_split_groups"] = list(design["split_groups"])
+    st.session_state["experiment_tuning_mode"] = "بحث تلقائي باستخدام Validation"
+    for key in ("saved_experiment", "saved_figures", "saved_report_payload"):
+        st.session_state.pop(key, None)
+    st.session_state["auto_experiment_design_applied"] = True
 
 
 def png_bytes(fig) -> bytes:
@@ -418,14 +435,17 @@ with st.sidebar:
     )
     st.divider()
     st.header("تصميم التجربة")
-    test_size = st.slider("نسبة الاختبار النهائي", .10, .35, .20, .05)
-    val_size = st.slider("نسبة التحقق", .10, .35, .20, .05)
-    seed = int(st.number_input("البذرة العشوائية", 0, 999999, 17))
+    test_size = st.slider("نسبة الاختبار النهائي", .10, .35, .20, .05, key="experiment_test_size")
+    val_size = st.slider("نسبة التحقق", .10, .35, .20, .05, key="experiment_validation_size")
+    seed = int(st.number_input("البذرة العشوائية", 0, 999999, 17, key="experiment_seed"))
     if test_size + val_size >= .70:
         st.error("يجب أن يكون مجموع نسبتي التحقق والاختبار أقل من 70%.")
     st.divider()
     st.header("إعداد النماذج")
-    tuning_mode = st.radio("اختيار المعلمات", ["بحث تلقائي باستخدام Validation", "قيم يدوية"])
+    tuning_mode = st.radio(
+        "اختيار المعلمات", ["بحث تلقائي باستخدام Validation", "قيم يدوية"],
+        key="experiment_tuning_mode",
+    )
     manual_k = st.slider("K في KNN", 1, 31, 5)
     manual_sigma = st.slider("σ في PNN", .05, 4.0, .70, .05)
     pnn_prior = st.selectbox("الاحتمال القبلي لـ PNN", ["متساوية", "حسب تكرار الفئة"])
@@ -1043,6 +1063,7 @@ elif mode == "بيانات اصطناعية للتجربة البرمجية فق
 if file_token and st.session_state.get("dataset_token") != file_token:
     for key in ("saved_features", "saved_experiment", "saved_cross_subject_experiment",
                 "saved_figures", "saved_report_payload", "experiment_token", "cross_experiment_token",
+                "experiment_split_groups", "auto_experiment_design", "auto_experiment_design_applied",
                 "processed_raw", "processing_token", "preprocessing_meta",
                 "cleaned_raw", "cleaning_log", "cleaning_config_token"):
         st.session_state.pop(key, None)
@@ -1332,8 +1353,67 @@ if feature_frame is not None:
             "أعمدة الفصل المستقل (الشخص/التسجيل/التكرار)",
             remaining_group_options,
             default=[c for c in remaining_group_options if c in split_groups],
+            key="experiment_split_groups",
             help="لا تختر عمودًا مشتقًا من الفئة على أنه معرف مستقل.",
         )
+        auto_group_candidates = [
+            column for column in remaining_group_options
+            if any(token in str(column).lower() for token in (
+                "subject", "subj", "participant", "person", "recording",
+                "record", "trial", "repetition", "rerepetition", "session",
+                "source_file", "archive_member",
+            ))
+            and not any(token in str(column).lower() for token in ("gesture", "label", "class", "code"))
+        ]
+        auto_design = recommend_experiment_design(
+            feature_frame,
+            label_col,
+            group_candidates=auto_group_candidates,
+            preferred_groups=split_groups,
+            seed=17,
+        )
+        st.session_state["auto_experiment_design"] = auto_design
+        with st.expander("إعداد تصميم التجربة تلقائيًا", expanded=False):
+            if auto_design["status"] in {"ready", "ready_with_warning"}:
+                st.info(auto_design["message"])
+                strategy_label = (
+                    "فصل مستقل حسب المجموعات"
+                    if auto_design["strategy"] == "group"
+                    else "تقسيم طبقي على مستوى النوافذ"
+                )
+                rec1, rec2, rec3 = st.columns(3)
+                rec1.metric("استراتيجية التقسيم", strategy_label)
+                rec2.metric("الاختبار النهائي", f"{auto_design['test_size']:.0%}")
+                rec3.metric("التحقق", f"{auto_design['validation_size']:.0%}")
+                if auto_design["split_groups"]:
+                    st.caption(
+                        "معرّفات الفصل المقترحة: " + "، ".join(auto_design["split_groups"])
+                    )
+                    st.caption(
+                        f"أقل عدد مجموعات مستقلة متاحة لكل فئة: "
+                        f"{auto_design['min_groups_per_class']}"
+                    )
+                st.caption(
+                    f"البذرة العشوائية المقترحة: {auto_design['seed']} — "
+                    "تُحفظ لإعادة إنتاج التقسيم نفسه."
+                )
+            else:
+                st.warning(auto_design["message"])
+                st.caption(
+                    f"عدد الفئات: {auto_design['classes']} · "
+                    f"أقل عدد نوافذ في الفئة: {auto_design['min_class_windows']} · "
+                    f"أقل عدد مجموعات مستقلة للفئة: {auto_design['min_groups_per_class']}"
+                )
+            st.button(
+                "تطبيق إعداد التجربة التلقائي",
+                key="apply_auto_experiment_design",
+                type="primary",
+                disabled=auto_design["status"] not in {"ready", "ready_with_warning"},
+                on_click=apply_auto_experiment_design,
+                help="يضبط نسب الاختبار والتحقق والبذرة ومعرّفات الفصل الملائمة للبيانات.",
+            )
+            if st.session_state.get("auto_experiment_design_applied"):
+                st.success("تم تطبيق الإعداد التلقائي. يمكنك مراجعة القيم في الشريط الجانبي قبل التنفيذ.")
 
         subject_options_detected = [
             c for c in feature_frame.columns
