@@ -14,6 +14,7 @@ from sklearn.metrics import ConfusionMatrixDisplay, auc, roc_curve
 from sklearn.preprocessing import label_binarize
 
 from core import extract_features, split_data, synthetic_data
+from archive_io import read_csv_zip_archive, clean_raw_emg_dataframe
 from data_io import aligned_vector_variables, build_emg_frame, load_mat_variables, orient_signal_matrix, sha256_bytes
 from experiments import run_experiment
 from advanced_evaluation import run_cross_subject_evaluation
@@ -27,40 +28,65 @@ st.set_page_config(
 )
 st.markdown("""
 <style>
-:root { --lab-ink:#12263A; --lab-muted:#63758A; --lab-primary:#087E8B; --lab-primary-dark:#06636D; --lab-border:#DCE5EC; --lab-surface:#FFFFFF; }
-html, body, [class*="css"], .stApp { direction:rtl; text-align:right; }
-.stApp { background:radial-gradient(circle at 8% 0%,rgba(8,126,139,.08),transparent 28rem),linear-gradient(180deg,#F5F8FB 0%,#FFFFFF 32rem); color:var(--lab-ink); }
-.block-container { padding-top:1.6rem; padding-bottom:3rem; max-width:1540px; }
-[data-testid="stSidebar"] { background:linear-gradient(180deg,#12263A 0%,#19384B 100%); }
-[data-testid="stSidebar"] * { text-align:right; color:#F2F7FA; }
-[data-testid="stSidebar"] [data-testid="stMarkdownContainer"] p,[data-testid="stSidebar"] label { color:#E5EEF4 !important; }
-[data-testid="stSidebar"] hr { border-color:rgba(255,255,255,.16); }
-h1,h2,h3,h4 { color:var(--lab-ink); letter-spacing:-.02em; }
-h1 { font-weight:800 !important; } h2,h3 { font-weight:750 !important; }
-p,li,label { line-height:1.65; }
-[data-testid="stMetric"] { background:var(--lab-surface); border:1px solid var(--lab-border); border-radius:15px; padding:14px 16px; box-shadow:0 5px 18px rgba(18,38,58,.045); }
-[data-testid="stMetricLabel"] { color:var(--lab-muted); font-weight:650; }
-[data-testid="stMetricValue"] { direction:ltr; text-align:right; color:var(--lab-ink); font-weight:800; }
-[data-testid="stMetricDelta"] { direction:ltr; }
-.stButton > button,.stDownloadButton > button { border-radius:11px; min-height:2.65rem; font-weight:700; border:1px solid #C9D8E2; transition:all .15s ease; }
-.stButton > button[kind="primary"] { background:linear-gradient(135deg,var(--lab-primary),var(--lab-primary-dark)); border:0; color:white; box-shadow:0 6px 16px rgba(8,126,139,.18); }
-.stButton > button:hover,.stDownloadButton > button:hover { border-color:var(--lab-primary); transform:translateY(-1px); }
-[data-testid="stDataFrame"],[data-testid="stTable"] { border:1px solid var(--lab-border); border-radius:13px; overflow:hidden; }
-[data-testid="stFileUploader"] { background:#FFFFFF; border:1px dashed #9CB5C4; border-radius:14px; padding:8px; }
-[data-testid="stExpander"] { background:rgba(255,255,255,.82); border:1px solid var(--lab-border); border-radius:13px; margin-bottom:8px; }
-[data-testid="stAlert"] { border-radius:12px; }
-code,pre { direction:ltr; text-align:left; }
-.hero-shell { position:relative; overflow:hidden; margin:.25rem 0 1.4rem; padding:1.7rem 2rem; border-radius:22px; color:#F5FBFF; text-align:right; background:linear-gradient(118deg,#10283D 0%,#15536A 58%,#087E8B 100%); box-shadow:0 16px 38px rgba(18,55,75,.16); }
-.hero-shell:after { content:""; position:absolute; width:250px; height:250px; border-radius:50%; left:-55px; top:-110px; border:1px solid rgba(255,255,255,.16); box-shadow:0 0 0 28px rgba(255,255,255,.035),0 0 0 58px rgba(255,255,255,.025); }
-.hero-eyebrow { font-size:.73rem; font-weight:800; letter-spacing:.13em; color:#A9E3E4; }
-.hero-title { font-size:clamp(1.65rem,3.2vw,2.55rem); line-height:1.25; font-weight:850; margin:.55rem 0; }
-.hero-title span { color:#8AE0DB; direction:ltr; display:inline-block; }
-.hero-copy { color:#DDEBF1; max-width:880px; line-height:1.8; font-size:.98rem; }
-.hero-tags { display:flex; gap:.5rem; flex-wrap:wrap; margin-top:1rem; }
-.hero-tags span { border:1px solid rgba(255,255,255,.22); background:rgba(255,255,255,.09); color:#F5FBFF; border-radius:99px; padding:.3rem .7rem; font-size:.78rem; }
-.section-kicker { color:var(--lab-primary); font-size:.76rem; font-weight:850; letter-spacing:.08em; margin:1.2rem 0 .25rem; text-transform:uppercase; }
-[data-testid="stCaptionContainer"] { color:var(--lab-muted); }
-@media(max-width:700px) { .block-container{padding-top:.8rem;} .hero-shell{padding:1.25rem 1.15rem;border-radius:17px;} [data-testid="stMetric"]{padding:10px 11px;} }
+:root {
+  --lab-ink: #1F2933;
+  --lab-muted: #687782;
+  --lab-line: #D8E0E5;
+  --lab-panel: #FFFFFF;
+  --lab-canvas: #F4F6F7;
+  --lab-accent: #1F5A78;
+  --lab-accent-strong: #16445D;
+}
+html, body, [class*="css"], .stApp {
+  direction: rtl;
+  text-align: right;
+  font-family: "Segoe UI", "Noto Sans Arabic", Tahoma, sans-serif;
+}
+.stApp { background: var(--lab-canvas); color: var(--lab-ink); }
+.block-container { max-width: 1440px; padding-top: 1.45rem; padding-bottom: 3.2rem; }
+[data-testid="stSidebar"] { background: #EEF2F4; border-left: 1px solid var(--lab-line); }
+[data-testid="stSidebar"] * { text-align: right; }
+[data-testid="stSidebar"] h1,[data-testid="stSidebar"] h2,[data-testid="stSidebar"] h3 { color: var(--lab-ink); }
+[data-testid="stSidebar"] label,[data-testid="stSidebar"] p { color: #40515D; }
+[data-testid="stSidebar"] hr { border-color: var(--lab-line); }
+h1,h2,h3,h4 { color: var(--lab-ink); letter-spacing: 0; font-weight: 650 !important; }
+h1 { font-size: 1.85rem !important; }
+h2 { font-size: 1.35rem !important; }
+h3 { font-size: 1.12rem !important; }
+p,li,label { line-height: 1.65; }
+[data-testid="stMetric"] {
+  background: var(--lab-panel); border: 1px solid var(--lab-line);
+  border-radius: 6px; padding: 12px 15px; box-shadow: none;
+}
+[data-testid="stMetricLabel"] { color: var(--lab-muted); font-weight: 600; }
+[data-testid="stMetricValue"] { direction: ltr; text-align: right; color: var(--lab-ink); font-weight: 700; }
+[data-testid="stMetricDelta"] { direction: ltr; }
+.stButton > button,.stDownloadButton > button {
+  border-radius: 5px; min-height: 2.45rem; font-weight: 600;
+  border: 1px solid #BFCAD1; box-shadow: none;
+  transition: background-color .12s ease,border-color .12s ease;
+}
+.stButton > button[kind="primary"] { background: var(--lab-accent); color: #FFFFFF; border: 1px solid var(--lab-accent); }
+.stButton > button[kind="primary"]:hover { background: var(--lab-accent-strong); border-color: var(--lab-accent-strong); }
+.stDownloadButton > button:hover,.stButton > button:hover { border-color: var(--lab-accent); }
+[data-testid="stDataFrame"],[data-testid="stTable"] { border: 1px solid var(--lab-line); border-radius: 5px; overflow: hidden; }
+[data-testid="stFileUploader"] { background: var(--lab-panel); border: 1px solid #C8D2D8; border-radius: 5px; padding: 7px; }
+[data-testid="stExpander"] { background: var(--lab-panel); border: 1px solid var(--lab-line); border-radius: 5px; margin-bottom: 7px; }
+[data-testid="stAlert"] { border-radius: 5px; }
+code,pre { direction: ltr; text-align: left; }
+.lab-masthead { display:flex; align-items:stretch; gap:16px; margin:0 0 1.2rem; padding:1.15rem 1.35rem; background:#FFFFFF; border:1px solid var(--lab-line); border-radius:6px; }
+.lab-masthead-rule { flex:0 0 4px; background:var(--lab-accent); }
+.lab-masthead-content { min-width:0; }
+.lab-eyebrow { color:#60717D; font-size:.72rem; font-weight:700; letter-spacing:.09em; margin-bottom:.35rem; }
+.lab-title { color:#1D2B34; font-size:clamp(1.45rem,2.5vw,2.05rem); font-weight:700; line-height:1.35; }
+.lab-title span { direction:ltr; display:inline-block; color:var(--lab-accent); }
+.lab-subtitle { color:#64737D; font-size:.93rem; line-height:1.7; margin-top:.35rem; max-width:920px; }
+.lab-section-label { display:flex; align-items:center; gap:9px; margin:1.25rem 0 .45rem; color:#405664; font-size:.76rem; font-weight:700; letter-spacing:.04em; }
+.lab-section-label:before { content:""; width:18px; height:2px; background:var(--lab-accent); }
+.lab-note { padding:.8rem 1rem; background:#FFFFFF; border:1px solid var(--lab-line); border-right:3px solid var(--lab-accent); border-radius:4px; color:#455660; line-height:1.7; }
+.lab-footnote { color:#6C7A83; font-size:.8rem; }
+[data-testid="stCaptionContainer"] { color:#6C7A83; }
+@media(max-width:700px) { .block-container{padding-top:.65rem;} .lab-masthead{padding:.9rem;} .lab-title{font-size:1.35rem;} [data-testid="stMetric"]{padding:9px 10px;} }
 </style>
 """, unsafe_allow_html=True)
 
@@ -250,16 +276,15 @@ def make_report_payload(dataset, preprocessing, split_counts, split_strategy,
 
 
 st.markdown("""
-<section class="hero-shell">
-  <div class="hero-eyebrow">RESEARCH WORKSPACE · SIGNAL PROCESSING · MACHINE LEARNING</div>
-  <div class="hero-title">مختبر التحليل العلمي لإشارات <span>sEMG</span></div>
-  <div class="hero-copy">
-    بيئة بحثية متكاملة لفحص إشارات العضلات السطحية، واستخراج الخصائص،
-    ومقارنة KNN وPNN، وتوثيق التجارب وإنتاج تقارير قابلة لإعادة التنفيذ.
-  </div>
-  <div class="hero-tags">
-    <span>Signal Quality</span><span>Feature Engineering</span>
-    <span>KNN · PNN</span><span>Cross-Subject Validation</span><span>Research Reports</span>
+<section class="lab-masthead">
+  <div class="lab-masthead-rule"></div>
+  <div class="lab-masthead-content">
+    <div class="lab-eyebrow">SURFACE ELECTROMYOGRAPHY · RESEARCH AND ANALYSIS</div>
+    <div class="lab-title">مختبر التحليل العلمي لإشارات <span>sEMG</span></div>
+    <div class="lab-subtitle">
+      منصة متخصصة في إدارة مجموعات البيانات، ومعالجة إشارات العضلات السطحية،
+      واستخراج الخصائص، وتقييم نماذج التصنيف، وتوثيق النتائج البحثية.
+    </div>
   </div>
 </section>
 """, unsafe_allow_html=True)
@@ -278,6 +303,7 @@ with st.sidebar:
             "NinaPro / MATLAB MAT",
             "بيانات EMG خاصة / MATLAB MAT",
             "CSV بإشارات EMG خام",
+            "ZIP — مجموعة ملفات CSV خام",
             "CSV بخصائص مستخرجة",
             "بيانات اصطناعية للتجربة البرمجية فقط",
         ],
