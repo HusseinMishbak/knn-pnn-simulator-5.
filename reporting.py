@@ -153,6 +153,19 @@ def _make_docx(payload: dict, figures: list[dict]) -> bytes:
     params = payload.get("parameters", {})
     _docx_text(doc, f"Selected model parameters: KNN neighbours K={params.get('knn_k', 'N/A')}; PNN Gaussian kernel bandwidth sigma={params.get('pnn_sigma', 'N/A')}; PNN prior={params.get('pnn_prior', 'N/A')}.")
     _docx_text(doc, f"معلمات النماذج المختارة: عدد جيران KNN هو K={params.get('knn_k', 'غير متاح')}؛ عرض نواة PNN هو sigma={params.get('pnn_sigma', 'غير متاح')}؛ الاحتمال القبلي لـ PNN هو {params.get('pnn_prior', 'غير متاح')}.", "ar")
+    validation_metrics = payload.get("validation_metrics", {})
+    doc.add_heading("Validation metrics used for model selection", level=2)
+    validation_table = doc.add_table(rows=1, cols=4)
+    validation_table.style = "Light Shading Accent 1"
+    for cell, value in zip(validation_table.rows[0].cells, ["Model", "Accuracy", "Macro-F1", "Balanced accuracy"]):
+        cell.text = value
+        _set_cell_shading(cell, "E8EEF4")
+    for model in ("KNN", "PNN"):
+        values = validation_metrics.get(model, {})
+        cells = validation_table.add_row().cells
+        for cell, value in zip(cells, [model, _number(values.get("Accuracy")), _number(values.get("Macro-F1")), _number(values.get("Balanced accuracy"))]):
+            cell.text = value
+    _docx_text(doc, "تُعرض مقاييس Validation التي استُخدمت لاختيار معلمات النماذج قبل تقييم مجموعة الاختبار.", "ar")
     _docx_text(doc, "The scaler is fitted on training data only. Model parameters are selected using validation data; the held-out test set is used for final evaluation and must not be used for further tuning.")
     _docx_text(doc, "يُلاءم مقياس الخصائص على بيانات التدريب فقط. تُختار معلمات النماذج باستخدام بيانات التحقق، وتُستخدم مجموعة الاختبار المنفصلة للتقييم النهائي ولا يجوز استخدامها لضبط المعلمات.", "ar")
 
@@ -296,6 +309,27 @@ def _make_pdf(payload: dict, figures: list[dict]) -> bytes:
     p(_pdf_arabic(f"معلمات النماذج: KNN K={params.get('knn_k', 'غير متاح')}؛ PNN sigma={params.get('pnn_sigma', 'غير متاح')}؛ الاحتمال القبلي={params.get('pnn_prior', 'غير متاح')}."), "ArabicCustom")
     p("Scaling is fitted on training data only. Validation is used for tuning; the test set is held out for final evaluation.")
     p(_pdf_arabic("يُلاءم التقييس على التدريب فقط. يُستخدم التحقق لضبط المعلمات، ويُحفظ الاختبار للتقييم النهائي."), "ArabicCustom")
+    validation_metrics = payload.get("validation_metrics", {})
+    p("Validation metrics used for model selection", "CaptionCustom")
+    validation_rows = [["Model", "Accuracy", "Macro-F1", "Balanced accuracy"]]
+    for model in ("KNN", "PNN"):
+        values = validation_metrics.get(model, {})
+        validation_rows.append([
+            model, _number(values.get("Accuracy")),
+            _number(values.get("Macro-F1")),
+            _number(values.get("Balanced accuracy")),
+        ])
+    validation_table = Table(validation_rows, colWidths=[3*cm, 3*cm, 3*cm, 5*cm], repeatRows=1)
+    validation_table.setStyle(TableStyle([
+        ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#E8EEF4")),
+        ("GRID", (0, 0), (-1, -1), .4, colors.grey),
+        ("FONTNAME", (0, 0), (-1, -1), "DejaVu"),
+        ("FONTSIZE", (0, 0), (-1, -1), 8),
+        ("ALIGN", (0, 0), (-1, -1), "CENTER"),
+    ]))
+    story.append(validation_table)
+    story.append(Spacer(1, .2*cm))
+    p(_pdf_arabic("يعرض هذا الجدول مقاييس التحقق التي استُخدمت لاختيار معلمات النماذج قبل فتح مجموعة الاختبار."), "ArabicCustom")
 
     heading("Chapter 4 — Results", "الفصل الرابع — النتائج")
     metrics = payload.get("test_metrics", {})
