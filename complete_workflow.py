@@ -206,9 +206,13 @@ def run_complete_experiment(
         threshold=0.01,
         order_col=order_col,
     )
+    metadata_columns = {
+        "sample_index", "window_start", "window_end",
+        *boundaries, *groups,
+    }
     model_feature_columns = [
-        c for c in features.select_dtypes(include=np.number).columns
-        if c not in {"sample_index", "window_start", "window_end"}
+        column for column in features.select_dtypes(include=np.number).columns
+        if column not in metadata_columns
     ]
     if not model_feature_columns:
         raise ValueError("لم يتم إنشاء أي خصائص رقمية قابلة للتدريب.")
