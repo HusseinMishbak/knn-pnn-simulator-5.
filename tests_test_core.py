@@ -97,6 +97,40 @@ class CoreTests(unittest.TestCase):
         self.assertTrue(np.isfinite(filtered["ch1"]).all())
         self.assertEqual(meta["segments_processed"], 2)
 
+
+    def test_feature_extraction_does_not_bridge_sample_index_gap(self):
+        rows = []
+        for sample_index in list(range(12)) + list(range(20, 32)):
+            rows.append({
+                "label": "open",
+                "recording": "same_recording",
+                "sample_index": sample_index,
+                "ch1": float(np.sin(sample_index / 3)),
+            })
+        frame = pd.DataFrame(rows)
+        with self.assertRaises(ValueError):
+            extract_features(
+                frame, "label", ["ch1"], ["recording"], 16, 16,
+                ["MAV", "RMS"], order_col="sample_index"
+            )
+
+    def test_preprocessing_splits_same_recording_when_sample_index_has_gap(self):
+        fs = 1000.0
+        n = 300
+        t = np.arange(n) / fs
+        values = np.r_[np.sin(2*np.pi*30*t), np.sin(2*np.pi*30*t)]
+        frame = pd.DataFrame({
+            "label": ["move"] * (2*n),
+            "recording": ["r1"] * (2*n),
+            "sample_index": list(range(n)) + list(range(n+20, 2*n+20)),
+            "ch1": values,
+        })
+        _, meta = preprocess_emg(
+            frame, ["ch1"], fs, bandpass=(20, 200),
+            boundary_cols=["label", "recording"], order_col="sample_index"
+        )
+        self.assertEqual(meta["segments_processed"], 2)
+
     def test_preprocessing_rejects_invalid_nyquist(self):
         frame = pd.DataFrame({"ch1": np.sin(np.arange(100)), "label": ["a"]*100})
         with self.assertRaises(ValueError):
