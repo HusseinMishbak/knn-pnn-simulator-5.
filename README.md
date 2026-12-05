@@ -1,80 +1,111 @@
-# مختبر KNN وPNN للتعرّف على إيماءات اليد من إشارات sEMG
+# sEMG Scientific Analysis Lab — KNN and PNN
 
-تطبيق تعليمي مبني باستخدام Streamlit لتجربة خوارزميتي K-Nearest Neighbors (KNN) وProbabilistic Neural Network (PNN) على خصائص زمنية مستخرجة من إشارات العضلات السطحية (sEMG).
+A Streamlit research/teaching application for surface electromyography (sEMG) gesture analysis. It supports MATLAB MAT and CSV inputs, window-level time-domain feature extraction, optional signal filtering, KNN/PNN experiments, scientific plots, and bilingual thesis-style report export (Arabic + English).
 
-> **تنبيه:** البيانات الافتراضية والملف التجريبي بيانات مصطنعة، ولا يجوز تقديم نتائجها على أنها قياسات أو نتائج تجريبية حقيقية.
+**Research integrity:** the application does not fabricate measurements, sample counts, metrics, references, p-values, or statistical significance. Every reported score is computed from the dataset uploaded and the experiment settings shown in the app. Synthetic data is provided only for software demonstration and is clearly labelled as synthetic in generated reports.
 
-## التشغيل المحلي
+## Current capabilities
 
-يتطلب Python 3.10 أو أحدث:
+- MATLAB MAT ingestion for common MAT files and straightforward numeric datasets in MATLAB v7.3/HDF5 files.
+- User selection of signal matrix, aligned gesture-label vector, repetition/recording identifiers, and EMG channels.
+- Raw EMG CSV and precomputed-feature CSV workflows.
+- Optional Butterworth band-pass and notch filtering when the true sampling rate is supplied.
+- Per-channel MAV, RMS, WL, STD, IEMG, VAR, ZC, and SSC features.
+- Contiguous event/recording-aware window extraction.
+- Train / validation / held-out test partitioning, with optional group isolation.
+- KNN K and PNN sigma tuning on validation only.
+- Accuracy, Macro-F1, balanced accuracy, per-class metrics, confusion matrices, and one-vs-rest ROC curves when supported by the test labels.
+- 300-DPI PNG plots, CSV predictions/tuning results, experiment-provenance JSON, and bilingual Word/PDF thesis-style reports.
 
-```bash
+## Run locally
+
+Python 3.10 or later:
+
+~~~bash
 python -m venv .venv
-# macOS / Linux
 source .venv/bin/activate
-# Windows PowerShell
-# .venv\Scripts\Activate.ps1
 pip install -r requirements.txt
 streamlit run app.py
-```
+~~~
 
-ثم افتح العنوان المحلي الذي يعرضه Streamlit، وغالبًا `http://localhost:8501`.
+Open the local address displayed by Streamlit, typically http://localhost:8501.
 
-## أوضاع البيانات
+## Supported input workflows
 
-1. **بيانات افتراضية:** لفهم الخوارزميتين وتجربة تأثير عدد الجيران K وعرض نواة PNN (σ).
-2. **CSV بخصائص جاهزة:** كل صف يمثل نافذة/عينة، والخصائص في أعمدة رقمية، مع عمود لتسمية الإيماءة. عند وجود `subject_id` أو `recording_id` أو `trial_id` حدد العمود في قائمة الفصل المستقل.
-3. **CSV بإشارة خام:** كل صف يمثل عينة زمنية، وكل عمود قناة sEMG. اختر عمود الفئة والقنوات ومعرّفات الشخص/التسجيل والتكرار، ثم حدد طول النافذة والتداخل والخصائص المراد استخراجها.
+### NinaPro / MATLAB MAT
 
-الخصائص الزمنية المتاحة: MAV وRMS وWL وSTD وIEMG وVAR وZC وSSC.
+Upload the original MAT file, select the signal matrix (often named emg), select a sample-aligned gesture-label vector (for example restimulus or stimulus if present), then select repetition/recording identifiers and the channels. The app does not assume that repetition is a gesture label. The label vector must have one value per signal sample.
 
-**مهم:** رتب الصفوف زمنيًا داخل كل تسجيل. حدّد معرّفًا مستقلًا لكل تسجيل أو تكرار مستمر حتى لا تُنشأ نافذة تتجاوز نهاية تسجيل وبداية تسجيل آخر. يجب أن يحتوي التسجيل على عينات كافية لطول النافذة.
+MATLAB v7.3/HDF5 support covers common numeric datasets. Complex reference-based MATLAB object graphs may require exporting the signal matrix, labels, and identifiers to a tidy CSV file first.
 
-## منهجية التقييم
+### Custom MATLAB MAT
 
-يُنشأ تقسيم من ثلاث مجموعات:
+Select the signal matrix, aligned label vector, recording/subject metadata, and channels manually. The importer infers the smaller matrix dimension as the channel axis; verify the detected samples-by-channels shape before continuing.
 
-- **Training:** لتدريب النماذج وتعلّم معاملات التقييس.
-- **Validation:** لمقارنة قيم K وσ واختيار المعلمات.
-- **Final Test:** للتقييم النهائي بعد تثبيت المعلمات.
+### Raw EMG CSV
 
-عند تحديد أعمدة تجميع، يحافظ التطبيق على كل مجموعة بالكامل في قسم واحد، بحيث لا يظهر الشخص/التسجيل نفسه في التدريب والتحقق والاختبار. وإذا تعذر تقسيم البيانات مع الحفاظ على جميع الفئات في الأقسام الثلاثة، يتوقف التطبيق بدل إسقاط الفئات غير الممثلة بصمت.
+One row per time sample, a gesture-label column, numeric EMG channel columns, and optional subject/recording/repetition/trial identifiers. Keep rows in time order within each recording.
 
-يتم ملاءمة `StandardScaler` على التدريب فقط، ثم تطبيقه على التحقق والاختبار. تشمل المقاييس Accuracy وMacro-F1 وBalanced Accuracy ومصفوفات الالتباس، مع تنزيل ملفات التنبؤ وملخص TXT.
+### Precomputed feature CSV
 
-### طريقة PNN
+One row per window with a class label, numeric feature columns, and optional subject/recording/trial identifiers. Choose identifiers for group-aware splitting to avoid related windows appearing in multiple partitions.
 
-يستخدم PNN تقدير كثافة Gaussian/Parzen. يحسب التطبيق متوسط استجابات النواة داخل كل فئة، ثم يضيف الاحتمال القبلي المختار (متساوٍ أو حسب تكرار الفئة). يستخدم التنفيذ صيغة لوغاريتمية مستقرة لتجنب underflow في الأبعاد الأعلى أو عند صغر σ.
+## Signal processing and features
 
-## حدود الإصدار
+Filtering is optional and is never enabled silently. Supply the actual sampling frequency before using band-pass or notch filtering. The high cut-off must be below the Nyquist frequency. Forward-backward filtering is performed within contiguous segments and does not cross selected label/recording boundaries. Segments that are too short are left unchanged and counted in preprocessing metadata.
 
-- لا ينفذ التطبيق تلقائيًا Band-pass أو Notch filtering أو إزالة artifacts؛ نفّذ المعالجة المسبقة ووثّقها وفق بروتوكول التجربة.
-- ZC وSSC يعتمدان على عتبة حساسة لوحدة الإشارة ومقياسها؛ وثّق قيمة العتبة.
-- لا يدعم هذا الإصدار قراءة ملفات NinaPro MAT/HDF5 مباشرة؛ صدّر البيانات إلى CSV منظم وتحقق من الأعمدة والترتيب.
-- اختر استراتيجية التقسيم بحسب سؤال البحث: شخص مستقل أو تسجيل مستقل أو تقسيم طبقي للعينات.
-- لا تضبط K أو σ بالاعتماد على مجموعة الاختبار.
-- البيانات الافتراضية والملف التجريبي لا تصلح نتائجها للاستنتاجات العلمية عن sEMG.
+Available features:
+- MAV — mean absolute value
+- RMS — root mean square
+- WL — waveform length
+- STD — standard deviation
+- IEMG — integrated EMG
+- VAR — variance
+- ZC — zero crossings (threshold-dependent)
+- SSC — slope sign changes (threshold-dependent)
 
-## الاختبارات البرمجية
+ZC/SSC thresholds depend on signal units and scale. Record the threshold used. Windows are created within contiguous segments; separated events that have the same class name are not merged.
 
-```bash
+## Experimental design
+
+- **Training:** fits KNN/PNN and the feature scaler.
+- **Validation:** selects K and sigma using Macro-F1.
+- **Final test:** held out for final evaluation only.
+
+StandardScaler is fitted on training data only and then applied to validation and test. When group identifiers are selected, each group remains entirely in one partition. Use a subject identifier when the research question concerns generalisation to unseen people; use recording/trial/repetition identifiers for independent recording or repetition splits. Row-wise random splitting does not establish subject-independent generalisation.
+
+If every class cannot be preserved across the three partitions under the selected grouping, the application stops and asks the user to revisit the grouping/data instead of silently dropping a class.
+
+## Reports and exports
+
+After a successful final test run, the application can export:
+- Bilingual editable Word report.
+- Bilingual PDF report.
+- ZIP of scientific PNG figures at 300 DPI.
+- Test predictions and validation tuning table as CSV.
+- Experiment provenance JSON with dataset SHA-256, preprocessing, split counts, features, parameters, metrics, and random seed.
+
+The report covers dataset scope, preprocessing/feature extraction, experiment design, results, discussion, and reproducibility. It does not generate unverified literature references, p-values, confidence intervals, or claims of statistical significance. Add a verified literature review and cite the original dataset and methods before submitting a thesis.
+
+## Limitations
+
+- This is not a medical diagnostic or clinical decision tool.
+- Automatic artifact removal and electrode-quality detection are not implemented.
+- Sampling rate and signal units are never inferred from an unknown file.
+- Synthetic data results must not be presented as measured human sEMG evidence.
+- A single descriptive holdout comparison does not establish statistical significance or broad superiority.
+- Verify the meaning of stimulus, restimulus, repetition, and related variables against the exact dataset release and acquisition protocol.
+
+## Tests
+
+~~~bash
 python -m unittest discover -s . -p 'tests_test_core.py' -v
-```
+~~~
 
-## نشره على Streamlit Community Cloud
+GitHub Actions also checks Python syntax and runs the unit test suite on pushes to main and pull requests.
 
-1. تأكد أن المستودع عام ويحتوي `app.py` و`core.py` و`requirements.txt`.
-2. في Streamlit Community Cloud اختر المستودع والفرع `main`.
-3. اجعل Main file path هو `app.py`.
-4. اضغط Deploy وانتظر حالة Running.
+## Deployment
 
-تحقق بدقة من اسم المستودع كما يظهر في GitHub، بما في ذلك أي نقطة أو علامة ترقيم في نهاية الاسم.
+The Streamlit entry point is app.py. Deploy the main branch and set the main file path to app.py in Streamlit Community Cloud. Streamlit rebuilds the app when main is updated; verify the deployment logs and the app after each significant change.
 
-## ملفات المشروع
-
-- `app.py`: واجهة التطبيق العربية وسير العمل.
-- `core.py`: خوارزميات PNN وKNN المساندة، استخراج الخصائص وتقسيم البيانات.
-- `requirements.txt`: الاعتماديات.
-- `sample_features.csv`: ملف عينة تعليمي (مصطنع).
-- `tests_test_core.py`: اختبارات أساسية.
-- `.github/workflows/tests.yml`: تشغيل الاختبارات عند كل دفع إلى GitHub.
+See README_AR.md for the full Arabic workflow and methodology guide.
