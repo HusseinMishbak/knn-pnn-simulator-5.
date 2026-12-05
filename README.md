@@ -109,3 +109,8 @@ GitHub Actions also checks Python syntax and runs the unit test suite on pushes 
 The Streamlit entry point is app.py. Deploy the main branch and set the main file path to app.py in Streamlit Community Cloud. Streamlit rebuilds the app when main is updated; verify the deployment logs and the app after each significant change.
 
 See README_AR.md for the full Arabic workflow and methodology guide.
+
+
+## Single-class resting baseline datasets
+
+A resting-only dataset can be used for feature extraction, descriptive baseline summaries, and per-recording comparisons. KNN/PNN training and classification metrics are intentionally unavailable for a single class; add the other gesture recordings with their true labels for supervised classification. For CSV files with a regularly spaced time column explicitly expressed in milliseconds, the app infers the sampling rate from the median positive time interval and records the inference source in preprocessing metadata.
