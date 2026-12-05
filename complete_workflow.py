@@ -75,6 +75,7 @@ def run_complete_experiment(
     apply_bandpass: bool = True,
     notch_hz: float | None = None,
     filter_order: int = 4,
+    pnn_prior: str = "متساوية",
 ) -> dict:
     """Prepare, feature-engineer, split, tune, evaluate, and package run metadata.
 
@@ -219,6 +220,8 @@ def run_complete_experiment(
         processing_notes.append(
             "لم يطبق Notch؛ لا يُفترض تردد تداخل كهربائي دون تأكيد المستخدم."
         )
+    if not apply_bandpass and chosen_notch is None:
+        processing_notes.append("لم تُفعّل المرشحات؛ احتُفظ بالإشارة كما هي.")
 
     feature_set = list(dict.fromkeys(str(x).upper() for x in selected_features))
     if not feature_set:
@@ -306,7 +309,7 @@ def run_complete_experiment(
         label_col,
         knn_k=5,
         pnn_sigma=0.7,
-        pnn_prior="متساوية",
+        pnn_prior=pnn_prior,
         auto_tune=True,
         seed=int(design["seed"]),
     )
@@ -347,7 +350,7 @@ def run_complete_experiment(
         "sampling_rate_hz": rate,
         "bandpass_hz": list(bandpass) if bandpass else None,
         "notch_hz": chosen_notch,
-        "filtering_enabled": bool(bandpass),
+        "filtering_enabled": bool(bandpass or chosen_notch is not None),
         "filter_order": int(filter_order) if (bandpass or chosen_notch is not None) else None,
         "filter_phase": filter_details.get("phase"),
         "filter_segments_processed": int(filter_details.get("segments_processed", 0)),
