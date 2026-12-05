@@ -390,6 +390,8 @@ def make_report_payload(dataset, preprocessing, split_counts, split_strategy,
         "test_metrics": experiment["test_metrics"],
         "per_class": experiment["per_class"],
         "tuning": experiment["tuning"].to_dict(orient="records"),
+        "classes": list(experiment["classes"]),
+        "confusion_matrices": experiment["confusion_matrices"],
         "software_versions": {
             "python": __import__("platform").python_version(),
             "streamlit": st.__version__,
@@ -801,9 +803,9 @@ if mode in ("NinaPro / MATLAB MAT", "بيانات EMG خاصة / MATLAB MAT"):
                     split_options = list(segment_cols)
                     metadata_cols = list(segment_cols)
                     if subject_variable:
-                        segment_cols = ["subject_id", *segment_cols]
+                        segment_cols = list(dict.fromkeys(["subject_id", *segment_cols]))
                         split_options.insert(0, "subject_id")
-                        metadata_cols.append("subject_id")
+                        metadata_cols = list(dict.fromkeys([*metadata_cols, "subject_id"]))
 
                     unique_subjects = set(subjects)
                     default_split = []
@@ -1185,7 +1187,8 @@ if raw_frame is not None:
             if st.session_state.get("cleaning_config_token") != cleaning_config:
                 for key in ("cleaned_raw", "cleaning_log", "processed_raw", "saved_features",
                             "saved_experiment", "saved_cross_subject_experiment",
-                            "saved_figures", "saved_report_payload", "processing_token",
+                            "saved_figures", "saved_report_payload", "complete_workflow_token",
+                            "complete_workflow_run", "processing_token",
                             "preprocessing_meta"):
                     st.session_state.pop(key, None)
                 st.session_state["cleaning_config_token"] = cleaning_config
@@ -1269,6 +1272,24 @@ if raw_frame is not None:
             use_container_width=True,
         )
 
+        complete_workflow_key = (
+            str(file_token),
+            str(label_col),
+            tuple(channels),
+            tuple(segment_cols),
+            tuple(metadata_cols),
+            tuple(sorted(excluded_labels)),
+            st.session_state.get("cleaning_config_token"),
+        )
+        if st.session_state.get("complete_workflow_token") != complete_workflow_key:
+            for stale_key in (
+                "complete_workflow_token", "complete_workflow_run",
+                "saved_features", "saved_experiment", "saved_figures",
+                "saved_report_payload", "features_label",
+                "features_split_groups", "features_metadata_cols",
+            ):
+                st.session_state.pop(stale_key, None)
+
         st.markdown("#### التشغيل الشامل للتجربة")
         st.caption(
             "ينفذ الإجراء التالي فحص الجودة، والمعالجة المسبقة الآمنة، واستخراج الخصائص، "
@@ -1335,7 +1356,7 @@ if raw_frame is not None:
                 st.session_state["saved_report_payload"] = report_payload
                 st.session_state["complete_workflow_run"] = workflow
                 st.session_state.pop("complete_workflow_error", None)
-                st.session_state["complete_workflow_token"] = file_token
+                st.session_state["complete_workflow_token"] = complete_workflow_key
                 st.success(
                     f"اكتملت التجربة: {len(workflow['features']):,} نافذة، "
                     f"{len(workflow['experiment']['classes'])} فئات، "
@@ -1351,7 +1372,7 @@ if raw_frame is not None:
         if st.session_state.get("complete_workflow_error"):
             st.warning(st.session_state["complete_workflow_error"])
 
-        if st.session_state.get("complete_workflow_token") != file_token:
+        if st.session_state.get("complete_workflow_token") != complete_workflow_key:
             with st.expander("إعدادات المرشحات — اختيارية"):
                 apply_bandpass = st.checkbox("تطبيق Band-pass filter")
                 filter_rate = st.number_input(
@@ -2030,6 +2051,36 @@ if feature_frame is not None:
                         figure_zip.getvalue(),
                         "semg_scientific_figures.zip",
                         "application/zip",
+                    )
+                    experiment_package = io.BytesIO()
+                    with zipfile.ZipFile(experiment_package, "w", zipfile.ZIP_DEFLATED) as archive:
+                        archive.writestr("report/sEMG_thesis_report_bilingual.docx", docx_report)
+                        archive.writestr("report/sEMG_thesis_report_bilingual.pdf", pdf_report)
+                        archive.writestr(
+                            "data/feature_windows.csv",
+                            st.session_state["saved_features"].to_csv(index=False).encode("utf-8-sig"),
+                        )
+                        archive.writestr(
+                            "results/final_test_predictions.csv",
+                            result["predictions"].to_csv(index=False).encode("utf-8-sig"),
+                        )
+                        archive.writestr(
+                            "results/validation_tuning.csv",
+                            result["tuning"].to_csv(index=False).encode("utf-8-sig"),
+                        )
+                        archive.writestr(
+                            "provenance/experiment_provenance.json",
+                            json.dumps(json_summary, ensure_ascii=False, indent=2).encode("utf-8"),
+                        )
+                        for figure in figures:
+                            archive.writestr(f"figures/{figure['name']}.png", figure["png"])
+                    st.download_button(
+                        "تنزيل حزمة التجربة الكاملة — Word + الرسوم + البيانات + النتائج",
+                        experiment_package.getvalue(),
+                        "sEMG_complete_experiment_package.zip",
+                        "application/zip",
+                        type="primary",
+                        use_container_width=True,
                     )
                 except Exception as exc:
                     st.error(f"تعذر إنشاء ملفات التقرير: {exc}")
