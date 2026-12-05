@@ -210,6 +210,7 @@ class CoreTests(unittest.TestCase):
         self.assertEqual(raw.shape[0], len(labels))
         self.assertEqual(channel_names, ["ch_01", "ch_02", "ch_03"])
         self.assertEqual(float(np.asarray(variables["Frequency"]).squeeze()), 200.0)
+        self.assertEqual(str(np.asarray(variables["Subject"]).squeeze().item()), "2")
 
         feature_frame = extract_features(
             raw, "restimulus", channel_names, ["rerepetition"], 20, 20,
