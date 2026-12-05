@@ -162,6 +162,25 @@ class CompleteExperimentWorkflowTests(unittest.TestCase):
                 sampling_rate_hz=1000.0,
             )
 
+    def test_unknown_sampling_rate_uses_explicit_sample_count_for_window(self):
+        raw = self.make_raw(samples=600)
+        result = run_complete_experiment(
+            raw,
+            "gesture_label",
+            ["ch_01", "ch_02"],
+            boundary_columns=["subject_id", "recording_id"],
+            group_candidates=["subject_id", "recording_id"],
+            sampling_rate_hz=None,
+            window_samples_if_unknown=400,
+            overlap_percent=25,
+        )
+        self.assertEqual(result["preprocessing"]["window_samples"], 400)
+        self.assertEqual(result["preprocessing"]["step_samples"], 300)
+        self.assertIsNone(result["preprocessing"]["window_duration_ms"])
+        self.assertIsNone(result["preprocessing"]["target_window_duration_ms"])
+        self.assertEqual(result["preprocessing"]["window_unit"], "samples")
+        self.assertEqual(result["preprocessing"]["window_samples_if_unknown"], 400)
+
     def test_unknown_sampling_rate_does_not_apply_filters_or_invent_seconds(self):
         raw = self.make_raw()
         result = run_complete_experiment(
