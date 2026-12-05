@@ -1371,6 +1371,7 @@ if feature_frame is not None:
             group_candidates=auto_group_candidates,
             preferred_groups=split_groups,
             seed=17,
+            feature_columns=selected_model_features,
         )
         st.session_state["auto_experiment_design"] = auto_design
         with st.expander("إعداد تصميم التجربة تلقائيًا", expanded=False):
