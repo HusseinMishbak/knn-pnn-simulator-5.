@@ -23,6 +23,7 @@ from experiments import run_experiment
 from advanced_evaluation import run_cross_subject_evaluation
 from data_sources import load_zip_csv_dataset, clean_raw_dataset, audit_raw_dataset
 from reporting import build_thesis_reports
+from study_report import build_english_study
 from experiment_design import recommend_experiment_design
 from gesture_labels import infer_recording_gesture
 from complete_workflow import run_complete_experiment
@@ -1256,6 +1257,48 @@ if st.session_state.get("preprocessing_meta") and st.session_state.get("processi
     preprocessing_info.update(st.session_state["preprocessing_meta"])
 
 if raw_frame is not None:
+    if label_col is not None and label_col in raw_frame.columns:
+        candidate_subject_cols = [
+            name for name in (subject_variable, "subject_id", "subject", "participant_id", "participant")
+            if name and name in raw_frame.columns
+        ]
+        candidate_recording_cols = [
+            name for name in ("recording_id", "trial_id", "segment_id", "source_file", "repetition")
+            if name in raw_frame.columns
+        ]
+        participants_detected = (
+            int(raw_frame[candidate_subject_cols[0]].nunique(dropna=True))
+            if candidate_subject_cols else None
+        )
+        recordings_detected = (
+            int(raw_frame[candidate_recording_cols[0]].nunique(dropna=True))
+            if candidate_recording_cols else None
+        )
+        missing_labels_detected = int(raw_frame[label_col].isna().sum())
+        missing_channels_detected = int(
+            raw_frame[channels].apply(pd.to_numeric, errors="coerce").isna().sum().sum()
+        ) if channels else None
+        sample_rate_detected = (
+            preprocessing_info.get("sampling_rate_hz")
+            or dataset_info.get("sampling_rate_hz")
+        )
+        intake_rows = [
+            {"Item": "Dataset / source", "Extracted information": dataset_info.get("name") or source_mode},
+            {"Item": "Uploaded file(s)", "Extracted information": ", ".join(dataset_info.get("files", [])) or "See uploader"},
+            {"Item": "Raw rows / samples", "Extracted information": f"{len(raw_frame):,}"},
+            {"Item": "Channels", "Extracted information": ", ".join(map(str, channels)) or "Not identified"},
+            {"Item": "Gesture classes", "Extracted information": ", ".join(sorted(raw_frame[label_col].dropna().astype(str).unique())) or "None found"},
+            {"Item": "Participants", "Extracted information": f"{participants_detected:,}" if participants_detected is not None else "Not identified"},
+            {"Item": "Recordings", "Extracted information": f"{recordings_detected:,}" if recordings_detected is not None else "Not identified"},
+            {"Item": "Sampling rate", "Extracted information": f"{sample_rate_detected:g} Hz" if sample_rate_detected else "Not documented"},
+            {"Item": "Missing labels / channel values", "Extracted information": f"{missing_labels_detected:,} / {missing_channels_detected:,}" if missing_channels_detected is not None else f"{missing_labels_detected:,} / Not available"},
+            {"Item": "Label source", "Extracted information": preprocessing_info.get("label_source") or label_col},
+        ]
+        st.markdown('<div class="section-kicker">DATA INTAKE · REVIEW BEFORE ANALYSIS</div>', unsafe_allow_html=True)
+        st.subheader("المعلومات الأساسية المستخرجة ومراجعتها")
+        st.dataframe(pd.DataFrame(intake_rows), use_container_width=True, hide_index=True)
+        if not sample_rate_detected:
+            st.info("تردد أخذ العينات غير موجود في الملف. أدخله من مصدر موثوق في إعدادات التجربة قبل استخدامه أو اعتماد أي وحدات زمنية.")
     st.subheader("جودة البيانات والمعالجة المسبقة")
     if mode.startswith("NinaPro") or mode.startswith("بيانات EMG"):
         if "label_variable" in preprocessing_info:
@@ -2208,6 +2251,7 @@ if feature_frame is not None:
                 payload = st.session_state.get("saved_report_payload")
                 try:
                     docx_report, pdf_report = build_thesis_reports(payload, figures)
+                    english_docx, english_pdf = build_english_study(payload, figures)
                     d1, d2 = st.columns(2)
                     with d1:
                         st.download_button(
@@ -2222,6 +2266,25 @@ if feature_frame is not None:
                             "تنزيل تقرير PDF ثنائي اللغة",
                             pdf_report,
                             "sEMG_thesis_report_bilingual.pdf",
+                            "application/pdf",
+                            use_container_width=True,
+                        )
+                    st.markdown("#### Brief study in English")
+                    st.caption("A concise, results-based study with figures, methods, test metrics and limitations. The evidence files are bundled below.")
+                    e1, e2 = st.columns(2)
+                    with e1:
+                        st.download_button(
+                            "Download English study — Word",
+                            english_docx,
+                            "sEMG_brief_study_english.docx",
+                            "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                            use_container_width=True,
+                        )
+                    with e2:
+                        st.download_button(
+                            "Download English study — PDF",
+                            english_pdf,
+                            "sEMG_brief_study_english.pdf",
                             "application/pdf",
                             use_container_width=True,
                         )
@@ -2255,6 +2318,8 @@ if feature_frame is not None:
                     )
                     experiment_package = io.BytesIO()
                     with zipfile.ZipFile(experiment_package, "w", zipfile.ZIP_DEFLATED) as archive:
+                        archive.writestr("study/sEMG_brief_study_english.docx", english_docx)
+                        archive.writestr("study/sEMG_brief_study_english.pdf", english_pdf)
                         archive.writestr("report/sEMG_thesis_report_bilingual.docx", docx_report)
                         archive.writestr("report/sEMG_thesis_report_bilingual.pdf", pdf_report)
                         archive.writestr(
@@ -2276,7 +2341,7 @@ if feature_frame is not None:
                         for figure in figures:
                             archive.writestr(f"figures/{figure['name']}.png", figure["png"])
                     st.download_button(
-                        "تنزيل حزمة التجربة الكاملة — Word + الرسوم + البيانات + النتائج",
+                        "Download complete package — English study + figures + data + results",
                         experiment_package.getvalue(),
                         "sEMG_complete_experiment_package.zip",
                         "application/zip",
