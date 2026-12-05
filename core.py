@@ -78,20 +78,30 @@ def _contiguous_runs(frame: pd.DataFrame, columns: list[str], order_col: str | N
 
 
 def extract_features(raw, label_col, channel_cols, boundary_cols=(), window=200, step=100,
-                     selected=("MAV", "RMS", "WL", "STD"), threshold=0.01):
+                     selected=("MAV", "RMS", "WL", "STD"), threshold=0.01,
+                     order_col=None):
     """Extract time-domain features without crossing label or recording boundaries."""
     allowed = {"MAV", "RMS", "WL", "STD", "IEMG", "VAR", "ZC", "SSC"}
     if not channel_cols or window < 2 or step < 1 or not selected or set(selected)-allowed:
         raise ValueError("تحقق من القنوات وطول النافذة والخصائص المختارة.")
     required = [label_col, *boundary_cols, *channel_cols]
+    if order_col is not None:
+        if order_col not in raw.columns:
+            raise ValueError(f"عمود ترتيب العينات غير موجود: {order_col}")
+        if order_col not in required:
+            required.append(order_col)
     missing = [c for c in required if c not in raw.columns]
     if missing:
         raise ValueError("أعمدة غير موجودة: " + ", ".join(missing))
     frame = raw[required].copy()
-    frame["_source_order"] = np.arange(len(frame), dtype=np.int64)
+    if order_col is not None:
+        frame["_source_order"] = pd.to_numeric(frame[order_col], errors="coerce")
+    else:
+        frame["_source_order"] = np.arange(len(raw), dtype=np.int64)
+    frame["_source_order"] = frame["_source_order"].astype(float)
     for c in channel_cols:
         frame[c] = pd.to_numeric(frame[c], errors="coerce")
-    frame = frame.dropna(subset=required).reset_index(drop=True)
+    frame = frame.dropna(subset=required + ["_source_order"]).reset_index(drop=True)
     if frame.empty:
         raise ValueError("لا توجد صفوف صالحة بعد تنظيف القيم المفقودة.")
     grouping = [label_col, *[c for c in boundary_cols if c != label_col]]
