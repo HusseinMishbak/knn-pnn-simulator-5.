@@ -1272,6 +1272,72 @@ if raw_frame is not None:
             use_container_width=True,
         )
 
+        st.markdown("#### إعدادات التشغيل الشامل")
+        with st.expander("مراجعة إعدادات التجربة والمعالجة", expanded=True):
+            complete_sampling_rate = st.number_input(
+                "تردد أخذ العينات الحقيقي (Hz)",
+                min_value=0.0,
+                value=float(preprocessing_info.get("sampling_rate_hz") or 0.0),
+                step=10.0,
+                key=f"complete_fs_{str(file_token)[:12]}",
+                help="استخدم القيمة الموثقة من قاعدة البيانات أو جهاز التسجيل. اتركها صفراً إذا لم تكن معروفة؛ لن يخترع المختبر تردداً.",
+            )
+            complete_window_ms = st.number_input(
+                "مدة نافذة التحليل (ms)",
+                min_value=20.0,
+                max_value=2000.0,
+                value=200.0,
+                step=10.0,
+                key=f"complete_window_ms_{str(file_token)[:12]}",
+            )
+            complete_overlap = st.slider(
+                "تداخل النوافذ (%)",
+                min_value=0,
+                max_value=90,
+                value=50,
+                step=5,
+                key=f"complete_overlap_{str(file_token)[:12]}",
+            )
+            complete_feature_set = st.multiselect(
+                "الخصائص الزمنية",
+                ["MAV", "RMS", "WL", "STD", "MAD", "IEMG", "VAR", "ZC", "SSC"],
+                default=["MAV", "RMS", "WL", "STD", "MAD"],
+                key=f"complete_features_{str(file_token)[:12]}",
+            )
+            complete_apply_bandpass = st.checkbox(
+                "تطبيق Band-pass تلقائياً عند توفر تردد عينات صالح",
+                value=True,
+                key=f"complete_bandpass_{str(file_token)[:12]}",
+            )
+            complete_notch_choice = st.selectbox(
+                "مرشح Notch لإزالة تداخل الكهرباء",
+                ["بدون", "50 Hz", "60 Hz"],
+                index=0,
+                key=f"complete_notch_{str(file_token)[:12]}",
+                help="فعّله فقط إذا كان تردد التداخل معروفاً في بيئة التسجيل.",
+            )
+            complete_filter_order = st.slider(
+                "رتبة Butterworth",
+                min_value=1,
+                max_value=8,
+                value=4,
+                key=f"complete_filter_order_{str(file_token)[:12]}",
+            )
+            complete_pnn_prior = st.selectbox(
+                "الاحتمال القبلي لـ PNN",
+                ["متساوية", "حسب تكرار الفئة"],
+                index=0,
+                key=f"complete_pnn_prior_{str(file_token)[:12]}",
+            )
+            st.caption(
+                "يختار المختبر K وSigma تلقائياً باستخدام Validation فقط. "
+                "تبقى مجموعة Test محفوظة للتقييم النهائي."
+            )
+        complete_notch_hz = (
+            None if complete_notch_choice == "بدون"
+            else float(complete_notch_choice.split()[0])
+        )
+
         complete_workflow_key = (
             str(file_token),
             str(label_col),
@@ -1280,6 +1346,14 @@ if raw_frame is not None:
             tuple(metadata_cols),
             tuple(sorted(excluded_labels)),
             st.session_state.get("cleaning_config_token"),
+            float(complete_sampling_rate),
+            float(complete_window_ms),
+            int(complete_overlap),
+            tuple(complete_feature_set),
+            bool(complete_apply_bandpass),
+            complete_notch_hz,
+            int(complete_filter_order),
+            complete_pnn_prior,
         )
         existing_complete_key = st.session_state.get("complete_workflow_token")
         if existing_complete_key is not None and existing_complete_key != complete_workflow_key:
@@ -1310,8 +1384,15 @@ if raw_frame is not None:
                     boundary_columns=segment_cols,
                     group_candidates=list(dict.fromkeys([*segment_cols, *metadata_cols])),
                     dataset_info=dataset_info,
-                    sampling_rate_hz=preprocessing_info.get("sampling_rate_hz"),
+                    sampling_rate_hz=complete_sampling_rate if complete_sampling_rate > 0 else None,
                     seed=17,
+                    selected_features=complete_feature_set,
+                    window_duration_ms=float(complete_window_ms),
+                    overlap_percent=int(complete_overlap),
+                    apply_bandpass=bool(complete_apply_bandpass),
+                    notch_hz=complete_notch_hz,
+                    filter_order=int(complete_filter_order),
+                    pnn_prior=complete_pnn_prior,
                 )
                 figures = build_figures(
                     workflow["processed_raw"],
