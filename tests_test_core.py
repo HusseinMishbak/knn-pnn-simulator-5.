@@ -9,6 +9,7 @@ from core import synthetic_data, pnn_predict, extract_features, split_data
 from data_io import load_mat_variables, orient_signal_matrix, build_emg_frame
 from signal_processing import preprocess_emg
 from experiments import run_experiment
+from advanced_evaluation import run_cross_subject_evaluation
 from reporting import build_thesis_reports
 
 
@@ -308,6 +309,60 @@ class CoreTests(unittest.TestCase):
         self.assertTrue(pdf_bytes.startswith(b"%PDF"))
         self.assertGreater(len(docx_bytes), 1000)
         self.assertGreater(len(pdf_bytes), 1000)
+
+
+    def test_cross_subject_loso_keeps_held_out_person_disjoint(self):
+        rng = np.random.default_rng(2026)
+        rows = []
+        centers = {
+            "Resting": np.array([0.0, 0.0, 0.2]),
+            "Fist": np.array([2.5, 1.8, 2.2]),
+            "Flexion": np.array([-2.2, 2.4, 1.4]),
+        }
+        for subject in ("P1", "P2"):
+            subject_shift = 0.15 if subject == "P2" else 0.0
+            for gesture, center in centers.items():
+                for recording in range(1, 5):
+                    recording_id = f"{subject}_{gesture}_R{recording:02d}"
+                    for _ in range(8):
+                        values = center + subject_shift + rng.normal(0, 0.12, 3)
+                        rows.append({
+                            "subject_id": subject,
+                            "recording_id": recording_id,
+                            "gesture_label": gesture,
+                            "f1": values[0],
+                            "f2": values[1],
+                            "f3": values[2],
+                        })
+        frame = pd.DataFrame(rows)
+        result = run_cross_subject_evaluation(
+            frame, ["f1", "f2", "f3"], "gesture_label",
+            "subject_id", ["recording_id"], validation_size=.2,
+            auto_tune=False, knn_k=3, pnn_sigma=.5, seed=31,
+        )
+        self.assertEqual(result["protocol"], "Leave-One-Subject-Out (LOSO)")
+        self.assertEqual(result["subjects"], ["P1", "P2"])
+        self.assertEqual(len(result["folds"]), 2)
+        for fold in result["folds"]:
+            self.assertNotIn(fold["held_out_subject"], fold["training_subjects"])
+            self.assertEqual(set(fold["classes"]), {"Resting", "Fist", "Flexion"})
+            self.assertGreater(fold["train_windows"], 0)
+            self.assertGreater(fold["validation_windows"], 0)
+            self.assertGreater(fold["test_windows"], 0)
+        self.assertEqual(len(result["predictions"]), len(frame))
+        self.assertEqual(set(result["subject_metrics"]["model"]), {"KNN", "PNN"})
+
+    def test_cross_subject_rejects_participant_missing_a_class(self):
+        frame = pd.DataFrame({
+            "subject_id": ["P1", "P1", "P2", "P2"],
+            "recording_id": ["a", "b", "c", "d"],
+            "label": ["rest", "fist", "rest", "rest"],
+            "f1": [0.0, 1.0, 0.1, 0.2],
+        })
+        with self.assertRaisesRegex(ValueError, "لا يحتوي جميع الفئات"):
+            run_cross_subject_evaluation(
+                frame, ["f1"], "label", "subject_id", ["recording_id"]
+            )
 
 
 if __name__ == "__main__":
