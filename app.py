@@ -586,6 +586,298 @@ elif mode == "CSV بإشارات EMG خام":
         except Exception as exc:
             st.error(f"تعذر قراءة CSV: {exc}")
 
+elif mode == "ZIP — مجموعة ملفات CSV خام":
+    st.markdown(
+        '<div class="lab-section-label">مصدر البيانات · استيراد مجموعة مضغوطة</div>',
+        unsafe_allow_html=True,
+    )
+    st.markdown(
+        '<div class="lab-note">ارفع ملف ZIP يحتوي تسجيلات CSV الخام. يفك المختبر الملفات داخل الذاكرة، '
+        'يفحص أسماء الملفات وبنية الأعمدة وتتابع العينات والقيم المفقودة، ثم يدمجها مع الحفاظ على '
+        'هوية كل مشارك وتسجيل. لا تُعدّل الملفات الأصلية ولا تُملأ القيم المفقودة تلقائيًا.</div>',
+        unsafe_allow_html=True,
+    )
+    upload = st.file_uploader(
+        "ملف ZIP — تسجيلات EMG بصيغة CSV",
+        type=["zip"],
+        key="raw_csv_zip",
+        help="الأفضل أن تسمى الملفات بصيغة P1_G1_Resting_R01.csv أو P2_G2_Fist_R16.csv.",
+    )
+    if upload is not None:
+        zip_bytes = upload.getvalue()
+        file_token = sha256_bytes(zip_bytes)
+        try:
+            archive_frame, archive_audit, archive_manifest = read_csv_zip_archive(zip_bytes)
+            if st.session_state.get("zip_archive_token") != file_token:
+                for key in (
+                    "zip_cleaned_frame", "zip_cleaning_audit", "zip_clean_config",
+                    "zip_original_frame", "zip_audit_frame", "zip_manifest",
+                ):
+                    st.session_state.pop(key, None)
+                st.session_state["zip_archive_token"] = file_token
+            st.session_state["zip_original_frame"] = archive_frame
+            st.session_state["zip_audit_frame"] = archive_audit
+            st.session_state["zip_manifest"] = archive_manifest
+
+            zip_rows = len(archive_frame)
+            zip_subjects = (
+                int(archive_frame["subject_id"].nunique())
+                if "subject_id" in archive_frame.columns else 0
+            )
+            zip_gestures = (
+                int(archive_frame["gesture_label"].nunique())
+                if "gesture_label" in archive_frame.columns else 0
+            )
+            zip_recordings = (
+                int(archive_frame["recording_id"].nunique())
+                if "recording_id" in archive_frame.columns else 0
+            )
+            st.markdown("**ملخص الأرشيف بعد الفحص الأولي**")
+            z1, z2, z3, z4 = st.columns(4)
+            z1.metric("ملفات CSV", f"{archive_manifest['csv_files']:,}")
+            z2.metric("عدد العينات", f"{zip_rows:,}")
+            z3.metric("المشاركون", f"{zip_subjects:,}" if zip_subjects else "غير محدد")
+            z4.metric("الإيماءات", f"{zip_gestures:,}" if zip_gestures else "غير محدد")
+
+            st.markdown("**تقرير فحص الملفات**")
+            st.dataframe(archive_audit, use_container_width=True, hide_index=True)
+            if archive_manifest.get("ignored_members"):
+                with st.expander("الملفات التي تم تجاهلها"):
+                    st.write(archive_manifest["ignored_members"])
+            st.download_button(
+                "تنزيل تقرير فحص الأرشيف CSV",
+                archive_audit.to_csv(index=False).encode("utf-8-sig"),
+                "semg_archive_quality_audit.csv",
+                "text/csv",
+                key="download_zip_audit",
+            )
+            st.download_button(
+                "تنزيل البيانات المدمجة قبل التنظيف CSV",
+                archive_frame.to_csv(index=False).encode("utf-8-sig"),
+                "semg_archive_merged_original.csv",
+                "text/csv",
+                key="download_zip_merged_original",
+            )
+
+            label_candidates = [
+                c for c in archive_frame.columns
+                if str(c).strip().lower() in {
+                    "gesture_label", "gesture", "label", "class", "action", "movement", "target"
+                }
+            ]
+            if not label_candidates:
+                st.error(
+                    "لم يُعثر على عمود فئة داخل ملفات CSV، ولم يمكن استنتاج الإيماءة من أسماء الملفات. "
+                    "أضف عمود gesture_label أو استخدم أسماء مثل P1_G1_Resting_R01.csv قبل التحليل."
+                )
+            else:
+                preferred_label = (
+                    "gesture_label" if "gesture_label" in label_candidates
+                    else label_candidates[0]
+                )
+                label_col = st.selectbox(
+                    "عمود الإيماءة / الفئة",
+                    label_candidates,
+                    index=label_candidates.index(preferred_label),
+                    key="zip_label_col",
+                )
+
+                numeric_candidates = []
+                for column in archive_frame.columns:
+                    lower = str(column).strip().lower()
+                    if column == label_col or lower in {
+                        "subject_id", "subject", "subj", "participant_id", "participant",
+                        "person_id", "recording_id", "recording", "record_id", "trial_id",
+                        "trial", "session_id", "session", "sample_index", "sample_id",
+                        "sample", "index", "archive_member", "source_file",
+                    } or lower.startswith("time"):
+                        continue
+                    converted = pd.to_numeric(archive_frame[column], errors="coerce")
+                    present = archive_frame[column].notna()
+                    if int(present.sum()) and float(converted.notna().sum() / present.sum()) >= 0.80:
+                        numeric_candidates.append(column)
+
+                likely_channels = [
+                    c for c in numeric_candidates
+                    if any(token in str(c).lower() for token in ("channel", "ch_", "emg", "sensor"))
+                ]
+                default_channels = likely_channels or numeric_candidates
+                channels = st.multiselect(
+                    "قنوات EMG",
+                    numeric_candidates,
+                    default=default_channels,
+                    key="zip_channels",
+                    help="تظهر الأعمدة الرقمية المحتملة. لا تشمل أعمدة الزمن أو العينة ومعرّفات التسجيل.",
+                )
+
+                boundary_options = [
+                    c for c in archive_frame.columns
+                    if c != label_col and c not in channels
+                    and str(c).strip().lower() not in {
+                        "sample_index", "sample_id", "sample", "index",
+                        "time", "time (ms)", "time_ms", "time (milliseconds)", "timestamp",
+                    }
+                ]
+                preferred_boundaries = [
+                    c for c in ("subject_id", "recording_id", "archive_member", "source_file")
+                    if c in boundary_options
+                ]
+                segment_cols = st.multiselect(
+                    "معرّفات حدود التسجيلات",
+                    boundary_options,
+                    default=preferred_boundaries,
+                    key="zip_segment_cols",
+                    help="احتفظ بمعرّف الشخص والتسجيل/الملف حتى لا تعبر النوافذ حدود التسجيلات.",
+                )
+                metadata_cols = list(segment_cols)
+                if "sample_index" in archive_frame.columns:
+                    metadata_cols.append("sample_index")
+                time_columns = [
+                    c for c in archive_frame.columns
+                    if str(c).strip().lower() in {
+                        "time (ms)", "time_ms", "time (milliseconds)"
+                    }
+                ]
+                metadata_cols.extend(time_columns)
+
+                split_options = [
+                    c for c in segment_cols
+                    if c in archive_frame.columns
+                ]
+                default_split_groups = (
+                    ["subject_id"] if "subject_id" in split_options and zip_subjects >= 3
+                    else ["recording_id"] if "recording_id" in split_options and zip_recordings >= 3
+                    else ["archive_member"] if "archive_member" in split_options and archive_manifest["csv_files"] >= 3
+                    else []
+                )
+                split_groups = st.multiselect(
+                    "مجموعات الفصل للتقييم القياسي",
+                    split_options,
+                    default=default_split_groups,
+                    key="zip_split_groups",
+                    help="عند توفر مشاركين اثنين، استخدم بروتوكول LOSO بعد استخراج الخصائص بدل تقسيمهم إلى ثلاثة أقسام.",
+                )
+
+                st.markdown("**التنظيف والتحقق — نسخة عمل منفصلة**")
+                clean1, clean2 = st.columns(2)
+                with clean1:
+                    remove_exact_duplicates = st.checkbox(
+                        "حذف الصفوف المتطابقة بالكامل",
+                        value=False,
+                        key="zip_remove_duplicates",
+                        help="لا يُفعّل افتراضيًا. يزيل الصف المكرر بكامل أعمدته فقط.",
+                    )
+                with clean2:
+                    remove_invalid_rows = st.checkbox(
+                        "استبعاد الصفوف ذات القيم الحرجة المفقودة",
+                        value=True,
+                        key="zip_remove_invalid",
+                        help="يشمل عمود الفئة والقنوات والمعرّفات المختارة. لا يستخدم أي تعويض اصطناعي.",
+                    )
+                clean_config = (
+                    file_token, label_col, tuple(channels), tuple(segment_cols),
+                    remove_exact_duplicates, remove_invalid_rows,
+                )
+                if st.session_state.get("zip_clean_config") != clean_config:
+                    st.session_state.pop("zip_cleaned_frame", None)
+                    st.session_state.pop("zip_cleaning_audit", None)
+                    st.session_state["zip_clean_config"] = clean_config
+
+                if st.button(
+                    "إنشاء نسخة نظيفة وتسجيل التعديلات",
+                    type="primary",
+                    disabled=not channels,
+                    key="apply_zip_cleaning",
+                ):
+                    try:
+                        cleaned_frame, cleaning_audit = clean_raw_emg_dataframe(
+                            archive_frame,
+                            label_col,
+                            channels,
+                            boundary_cols=segment_cols,
+                            remove_exact_duplicates=remove_exact_duplicates,
+                            remove_invalid_rows=remove_invalid_rows,
+                        )
+                        st.session_state["zip_cleaned_frame"] = cleaned_frame
+                        st.session_state["zip_cleaning_audit"] = cleaning_audit
+                        st.success("تم إنشاء نسخة عمل نظيفة. بقي الأرشيف الأصلي كما هو دون تغيير.")
+                    except Exception as exc:
+                        st.error(f"تعذر إنشاء النسخة النظيفة: {exc}")
+
+                active_archive_frame = st.session_state.get("zip_cleaned_frame", archive_frame)
+                cleaning_audit = st.session_state.get("zip_cleaning_audit")
+                if cleaning_audit:
+                    audit1, audit2, audit3 = st.columns(3)
+                    audit1.metric("الصفوف قبل التنظيف", f"{cleaning_audit['rows_before']:,}")
+                    audit2.metric("الصفوف بعد التنظيف", f"{cleaning_audit['rows_after']:,}")
+                    audit3.metric(
+                        "الصفوف المستبعدة",
+                        f"{cleaning_audit['rows_before'] - cleaning_audit['rows_after']:,}",
+                    )
+                    with st.expander("سجل عمليات التنظيف"):
+                        st.json(cleaning_audit)
+                    st.download_button(
+                        "تنزيل سجل التنظيف JSON",
+                        json.dumps(cleaning_audit, ensure_ascii=False, indent=2).encode("utf-8"),
+                        "semg_cleaning_audit.json",
+                        "application/json",
+                        key="download_zip_clean_audit",
+                    )
+                    st.download_button(
+                        "تنزيل النسخة النظيفة CSV",
+                        active_archive_frame.to_csv(index=False).encode("utf-8-sig"),
+                        "semg_cleaned_raw_dataset.csv",
+                        "text/csv",
+                        key="download_zip_cleaned_data",
+                    )
+
+                raw_frame = active_archive_frame.copy()
+                raw_frame[label_col] = raw_frame[label_col].astype(str)
+                if time_columns:
+                    time_col = time_columns[0]
+                    steps = []
+                    group_for_time = (
+                        "archive_member" if "archive_member" in raw_frame.columns else None
+                    )
+                    time_groups = (
+                        raw_frame.groupby(group_for_time, sort=False)
+                        if group_for_time else [(None, raw_frame)]
+                    )
+                    for _, group in time_groups:
+                        times = pd.to_numeric(group[time_col], errors="coerce").dropna().to_numpy(float)
+                        positive_steps = np.diff(times)
+                        positive_steps = positive_steps[positive_steps > 0]
+                        if len(positive_steps):
+                            steps.extend(positive_steps.tolist())
+                    if steps:
+                        median_step = float(np.median(steps))
+                        if np.allclose(steps, median_step, rtol=1e-3, atol=1e-9):
+                            preprocessing_info["sampling_rate_hz"] = 1000.0 / median_step
+                            preprocessing_info["sampling_rate_source_variable"] = (
+                                f"derived from {time_col} median positive interval ({median_step:g} ms)"
+                            )
+                dataset_info = {
+                    "name": upload.name,
+                    "kind": "ZIP archive of raw EMG CSV",
+                    "archive_files": archive_manifest["archive_members"],
+                    "archive_manifest": archive_manifest,
+                    "archive_quality_audit": archive_audit.to_dict(orient="records"),
+                    "cleaning_audit": cleaning_audit,
+                    "sha256": file_token,
+                    "raw_samples": int(len(raw_frame)),
+                    "channels": channels,
+                    "subjects": sorted(raw_frame["subject_id"].dropna().astype(str).unique().tolist())
+                    if "subject_id" in raw_frame.columns else [],
+                    "is_synthetic": False,
+                }
+                st.caption(
+                    f"تم تحميل {len(archive_manifest['archive_members'])} ملف CSV. "
+                    "راجع جدول الفحص قبل اعتماد بيانات التجربة."
+                )
+        except Exception as exc:
+            raw_frame = None
+            st.error(f"تعذر فحص أو دمج أرشيف ZIP: {exc}")
+
 elif mode == "CSV بخصائص مستخرجة":
     upload = st.file_uploader("ارفع CSV: صف لكل نافذة وخصائص رقمية مع عمود الفئة", type=["csv"], key="features_csv")
     if upload is not None:
