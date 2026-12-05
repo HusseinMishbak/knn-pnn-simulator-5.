@@ -23,6 +23,7 @@ from experiments import run_experiment
 from advanced_evaluation import run_cross_subject_evaluation
 from data_sources import load_zip_csv_dataset, clean_raw_dataset, audit_raw_dataset
 from reporting import build_thesis_reports
+from study_report import build_english_study
 from experiment_design import recommend_experiment_design
 from gesture_labels import infer_recording_gesture
 from complete_workflow import run_complete_experiment
@@ -1034,7 +1035,7 @@ elif mode == "CSV بإشارات EMG خام":
 elif mode == "ملف مضغوط ZIP — مجموعة تسجيلات":
     st.subheader("استيراد مجموعة بيانات مضغوطة")
     st.write(
-        "ارفع أرشيف ZIP يحتوي ملفات CSV للتسجيلات الخام. سيقرأ المختبر الملفات مباشرة من الأرشيف "
+        "ارفع أرشيف ZIP يحتوي ملفات MAT أو CSV للتسجيلات. سيقرأ المختبر الملفات مباشرة من الأرشيف "
         "دون استخراجها إلى مجلد عام، ويفحص الأسماء والبنية والحجم والتوافق قبل جمعها."
     )
     st.caption(
@@ -1051,137 +1052,251 @@ elif mode == "ملف مضغوط ZIP — مجموعة تسجيلات":
         zip_bytes = zip_upload.getvalue()
         file_token = sha256_bytes(zip_bytes)
         try:
-            raw, zip_manifest, zip_summary = load_zip_csv_dataset(zip_bytes)
-            if raw.empty:
-                raise ValueError("لم تُنتج ملفات CSV عينات قابلة للتحليل.")
-            raw = raw.copy()
+            with zipfile.ZipFile(io.BytesIO(zip_bytes)) as archive:
+                members = [info for info in archive.infolist() if not info.is_dir() and info.filename.lower().endswith((".mat", ".csv"))]
+                if len(members) > 500:
+                    raise ValueError("الأرشيف يحتوي أكثر من 500 ملف بيانات؛ قسّمه إلى مجموعات أصغر.")
+                if sum(info.file_size for info in members) > 2_000_000_000:
+                    raise ValueError("الحجم غير المضغوط للبيانات يتجاوز حد الاستيراد الآمن (2 GB).")
+                if any(info.file_size > 200_000_000 for info in members):
+                    raise ValueError("يوجد ملف داخل الأرشيف يتجاوز حد 200 MB.")
+                if any(info.compress_size and info.file_size / info.compress_size > 1000 for info in members):
+                    raise ValueError("رُفض الأرشيف بسبب نسبة ضغط غير آمنة لأحد الملفات.")
+                mat_members = [info for info in members if info.filename.lower().endswith(".mat")]
+                csv_members = [info for info in members if info.filename.lower().endswith(".csv")]
+                if mat_members and csv_members:
+                    raise ValueError("الأرشيف يمزج ملفات MAT وCSV. افصل النوعين في أرشيفين لتجنب إسقاط سجلات بصمت.")
+                loaded = [(info.filename, cached_load_mat(archive.read(info))) for info in mat_members] if mat_members else []
 
-            time_columns = [
-                name for name in raw.columns
-                if str(name).strip().lower() in {"time (ms)", "time_ms", "time (milliseconds)"}
-            ]
-            if time_columns:
-                time_values = pd.to_numeric(raw[time_columns[0]], errors="coerce").dropna().to_numpy(float)
-                positive_steps = np.diff(time_values)
-                positive_steps = positive_steps[positive_steps > 0]
-                if len(positive_steps):
-                    step_ms = float(np.median(positive_steps))
-                    if step_ms > 0 and np.allclose(positive_steps, step_ms, rtol=1e-3, atol=1e-9):
-                        preprocessing_info["sampling_rate_hz"] = 1000.0 / step_ms
-                        preprocessing_info["sampling_rate_source_variable"] = (
-                            f"derived from {time_columns[0]} median positive interval ({step_ms:g} ms)"
-                        )
-
-            label_candidates = raw.columns.tolist()
-            preferred_label = (
-                label_candidates.index("gesture_label")
-                if "gesture_label" in label_candidates else 0
-            )
-            label_col = st.selectbox(
-                "عمود تسمية الإيماءة",
-                label_candidates,
-                index=preferred_label,
-                key="zip_label_col",
-                help="استخدم العمود الموجود داخل CSV أو التسمية المستنتجة من اسم الملف عند توفرها.",
-            )
-            identifiers = [c for c in raw.columns if c != label_col]
-            candidates = raw.select_dtypes(include=np.number).columns.tolist()
-            likely_ids = [
-                c for c in identifiers
-                if any(k in c.lower() for k in [
-                    "subject", "participant", "person", "record", "session",
-                    "trial", "rep", "sample", "time", "index", "gesture",
-                    "source_file", "archive_member",
-                ])
-            ]
-            channel_candidates = [c for c in candidates if c != label_col]
-            suggested_channels = [c for c in channel_candidates if c not in likely_ids]
-            channels = st.multiselect(
-                "قنوات EMG الرقمية",
-                channel_candidates,
-                default=suggested_channels,
-                key="zip_channels",
-            )
-            segment_candidates = [
-                c for c in identifiers
-                if any(k in c.lower() for k in [
-                    "subject", "participant", "person", "record", "session",
-                    "trial", "rep", "source_file", "archive_member",
-                ])
-            ]
-            segment_defaults = [
-                c for c in ("subject_id", "recording_id", "source_file")
-                if c in segment_candidates
-            ]
-            segment_cols = st.multiselect(
-                "أعمدة حدود التسجيلات",
-                identifiers,
-                default=segment_defaults,
-                key="zip_segment_cols",
-                help="هذه الأعمدة تمنع دمج النوافذ بين الأشخاص والتسجيلات المنفصلة.",
-            )
-            metadata_cols = list(segment_cols)
-            split_defaults = []
-            if "subject_id" in segment_cols and raw["subject_id"].nunique() >= 3:
-                split_defaults = ["subject_id"]
-            elif "source_file" in segment_cols and raw["source_file"].nunique() >= 3:
-                split_defaults = ["source_file"]
-            elif "recording_id" in segment_cols and raw["recording_id"].nunique() >= 3:
-                split_defaults = ["recording_id"]
-            split_groups = st.multiselect(
-                "مجموعات الفصل المستقل",
-                segment_cols,
-                default=split_defaults,
-                key="zip_split_groups",
-            )
-
-            st.markdown("#### تقرير محتويات الأرشيف")
-            z1, z2, z3, z4 = st.columns(4)
-            z1.metric("ملفات CSV", f"{zip_summary['csv_files_loaded']:,}")
-            z2.metric("العينات", f"{zip_summary['combined_rows']:,}")
-            z3.metric("الأشخاص", f"{len(zip_summary['unique_subjects']):,}" if zip_summary["unique_subjects"] else "غير محدد")
-            z4.metric("الإيماءات", f"{len(zip_summary['unique_gestures']):,}" if zip_summary["unique_gestures"] else "غير محدد")
-            st.dataframe(zip_manifest, use_container_width=True, hide_index=True)
-            if zip_summary["schema_mismatches"]:
-                st.warning(
-                    "بعض الملفات تختلف في أعمدتها. تم جمع الأعمدة المتاحة دون إسقاطها، "
-                    "لكن راجع جدول المحتويات والقيم المفقودة قبل المتابعة."
-                )
-            if zip_summary["skipped_files"]:
-                st.caption(
-                    "عناصر غير CSV لم تُحمّل: "
-                    + "، ".join(zip_summary["skipped_files"][:10])
-                )
-            if zip_summary["numeric_conversion_invalid"]:
-                st.warning(
-                    "عُثر على نصوص في أعمدة يفترض أن تكون رقمية وحُوّلت إلى قيم مفقودة قابلة للمراجعة: "
-                    + str(zip_summary["numeric_conversion_invalid"])
-                )
-            if not zip_summary["unique_subjects"]:
-                st.warning("لم يمكن استنتاج subject_id من الأعمدة أو أسماء الملفات. أضف معرّف الشخص أو راجعه يدويًا.")
-            if not zip_summary["unique_gestures"]:
-                st.warning("لم يمكن استنتاج gesture_label من الأعمدة أو أسماء الملفات. اختر عمود الفئة الصحيح أو أصلح تسمية الملفات.")
-            if channels:
+            if mat_members:
+                paired_layouts = [(filename, detect_paired_gesture_channel_matrices(variables)) for filename, variables in loaded]
+                paired_flags = [layout is not None for _, layout in paired_layouts]
+                frames = []
+                if any(paired_flags) and not all(paired_flags):
+                    raise ValueError("الأرشيف يمزج بين بنيتي MAT مختلفتين؛ افصل مجموعات المصفوفات المزدوجة وملفات MAT التقليدية.")
+                source_rows = []
+                if all(paired_flags):
+                    explicit_subject = True
+                    reference = paired_layouts[0][1]
+                    for (filename, variables), (_, layout) in zip(loaded, paired_layouts):
+                        if layout["gesture_codes"] != reference["gesture_codes"] or layout["shape"] != reference["shape"]:
+                            raise ValueError(f"بنية ملف {filename} تختلف عن بقية ملفات MAT داخل الأرشيف.")
+                        stem = filename.rsplit("/", 1)[-1].rsplit(".", 1)[0]
+                        match = re.search(r"(?:^|[_-])(?:p|s|subject|participant)(\d+)(?:[_-]|$)", stem, re.I)
+                        if not match:
+                            explicit_subject = False
+                        parsed_subject = f"S{match.group(1)}" if match else stem
+                        frame_i, _, _ = build_paired_gesture_mat_frame(variables, subject_id=parsed_subject, source_file=filename)
+                        frame_i["subject_id"] = parsed_subject if match else pd.NA
+                        frames.append(frame_i)
+                    raw = pd.concat(frames, ignore_index=True)
+                    label_col = "gesture_label"
+                    channels = ["ch_01", "ch_02"]
+                    subject_ids = sorted(raw["subject_id"].dropna().astype(str).unique().tolist())
+                    subject_variable = "subject_id" if explicit_subject else None
+                    classes = sorted(raw[label_col].astype(str).unique().tolist())
+                    recordings = int(raw["recording_id"].nunique())
+                    layout_note = "paired gesture/channel matrices"
+                    source_rows = [{"file": name, "format": "MAT", "status": "loaded"} for name, _ in loaded]
+                else:
+                    expected_channels = None
+                    explicit_subject = True
+                    for index, (filename, variables) in enumerate(loaded):
+                        signal_candidates = []
+                        for name, value in variables.items():
+                            try:
+                                matrix = orient_signal_matrix(value)
+                                if matrix.shape[0] >= 2:
+                                    signal_candidates.append(name)
+                            except (ValueError, TypeError):
+                                continue
+                        if not signal_candidates:
+                            raise ValueError(f"لم توجد مصفوفة إشارة رقمية صالحة في {filename}.")
+                        preferred_signal = next((name for name in signal_candidates if name.split(".")[-1].lower() == "emg"), signal_candidates[0])
+                        signal_name = st.selectbox(f"متغير الإشارة — {filename}", signal_candidates, index=signal_candidates.index(preferred_signal), key=f"zip_mat_signal_{file_token[:10]}_{index}")
+                        signal = orient_signal_matrix(variables[signal_name])
+                        vectors = aligned_vector_variables(variables, signal.shape[0])
+                        preferred_labels = [name for name in vectors if name.split(".")[-1].strip("_").lower() in {"restimulus", "stimulus", "gesture", "gesture_label", "label", "labels", "class", "target", "movement"}]
+                        if not vectors:
+                            raise ValueError(f"لم يوجد متجه فئة بمحاذاة العينات في {filename}.")
+                        label_default = preferred_labels[0] if preferred_labels else vectors[0]
+                        label_name = st.selectbox(f"متغير فئة الحركة — {filename}", vectors, index=vectors.index(label_default), key=f"zip_mat_label_{file_token[:10]}_{index}")
+                        frame_i, channel_names = build_emg_frame(variables, signal_name, label_name)
+                        if expected_channels is None:
+                            expected_channels = len(channel_names)
+                        elif len(channel_names) != expected_channels:
+                            raise ValueError("عدد قنوات الإشارة غير متطابق بين ملفات MAT داخل الأرشيف.")
+                        frame_i = frame_i.rename(columns={label_name: "gesture_label"})
+                        stem = filename.rsplit("/", 1)[-1].rsplit(".", 1)[0]
+                        match = re.search(r"(?:^|[_-])(?:p|s|subject|participant)(\d+)(?:[_-]|$)", stem, re.I)
+                        if not match:
+                            explicit_subject = False
+                        frame_i["source_file"] = filename
+                        frame_i["recording_id"] = filename
+                        frame_i["subject_id"] = f"S{match.group(1)}" if match else pd.NA
+                        frames.append(frame_i)
+                        source_rows.append({"file": filename, "rows": int(len(frame_i)), "signal_variable": signal_name, "label_variable": label_name, "channels": len(channel_names), "subject_id": frame_i["subject_id"].iloc[0]})
+                    raw = pd.concat(frames, ignore_index=True)
+                    label_col = "gesture_label"
+                    channels = [f"ch_{i + 1:02d}" for i in range(expected_channels or 0)]
+                    subject_variable = "subject_id" if explicit_subject else None
+                    classes = sorted(raw[label_col].dropna().astype(str).unique().tolist())
+                    subject_ids = sorted(raw["subject_id"].dropna().astype(str).unique().tolist())
+                    recordings = int(raw["recording_id"].nunique())
+                    layout_note = "sample-aligned signal and label variables"
                 raw_frame = raw.copy()
                 raw_frame[label_col] = raw_frame[label_col].astype("string").str.strip()
-                dataset_info = {
-                    "name": zip_upload.name,
-                    "kind": "ZIP collection of raw CSV recordings",
-                    "archive_files": zip_manifest["file"].tolist(),
-                    "archive_summary": zip_summary,
-                    "sha256": file_token,
-                    "raw_samples": int(len(raw_frame)),
-                    "channels": channels,
-                    "sampling_rate_hz": preprocessing_info.get("sampling_rate_hz"),
-                    "sampling_rate_source": preprocessing_info.get("sampling_rate_source_variable"),
-                    "subjects": zip_summary["unique_subjects"],
-                    "classes": zip_summary["unique_gestures"],
-                    "is_synthetic": False,
-                }
-                st.success(
-                    f"تمت قراءة {zip_summary['csv_files_loaded']:,} ملف CSV "
-                    f"وتجميع {len(raw_frame):,} عينة في ذاكرة المختبر."
+                segment_cols = ["source_file", "recording_id"]
+                metadata_cols = ["source_file", "recording_id", "sample_index"]
+                if subject_variable:
+                    segment_cols.insert(0, "subject_id")
+                    metadata_cols.insert(0, "subject_id")
+                split_groups = ["subject_id"] if subject_variable and len(subject_ids) >= 3 else ["source_file"]
+                zip_manifest = pd.DataFrame(source_rows)
+                zip_summary = {"data_files_loaded": len(loaded), "combined_rows": int(len(raw_frame)), "unique_subjects": subject_ids, "unique_gestures": classes, "recordings": recordings}
+                dataset_info = {"name": zip_upload.name, "kind": "ZIP collection of MATLAB MAT recordings", "archive_files": [name for name, _ in loaded], "archive_summary": zip_summary, "sha256": file_token, "raw_samples": int(len(raw_frame)), "channels": channels, "subjects": subject_ids, "classes": classes, "recordings": recordings, "sampling_rate_hz": None, "sampling_rate_source": "not inferred from MAT archive", "is_synthetic": False}
+                preprocessing_info["sampling_rate_source_variable"] = "not recorded or verified; no filtering enabled"
+                st.markdown("#### تقرير محتويات الأرشيف")
+                z1, z2, z3, z4 = st.columns(4)
+                z1.metric("ملفات MAT", f"{len(loaded):,}")
+                z2.metric("العينات", f"{len(raw_frame):,}")
+                z3.metric("الأشخاص", f"{len(subject_ids):,}" if subject_ids else "غير محدد")
+                z4.metric("الإيماءات", f"{len(classes):,}")
+                st.dataframe(zip_manifest, use_container_width=True, hide_index=True)
+                st.info(f"تمت قراءة الأرشيف ببنية {layout_note}. لم يُستنتج تردد أخذ العينات؛ لن تُطبق المرشحات الزمنية دون تردد موثق. عُرضت معرفات الأشخاص فقط عند وجود نمط صريح في الاسم.")
+                st.success(f"تمت قراءة {len(loaded):,} ملف MAT وتجميع {len(raw_frame):,} عينة.")
+            else:
+                raw, zip_manifest, zip_summary = load_zip_csv_dataset(zip_bytes)
+                if raw.empty:
+                    raise ValueError("لم تُنتج ملفات CSV عينات قابلة للتحليل.")
+                raw = raw.copy()
+
+                time_columns = [
+                    name for name in raw.columns
+                    if str(name).strip().lower() in {"time (ms)", "time_ms", "time (milliseconds)"}
+                ]
+                if time_columns:
+                    time_values = pd.to_numeric(raw[time_columns[0]], errors="coerce").dropna().to_numpy(float)
+                    positive_steps = np.diff(time_values)
+                    positive_steps = positive_steps[positive_steps > 0]
+                    if len(positive_steps):
+                        step_ms = float(np.median(positive_steps))
+                        if step_ms > 0 and np.allclose(positive_steps, step_ms, rtol=1e-3, atol=1e-9):
+                            preprocessing_info["sampling_rate_hz"] = 1000.0 / step_ms
+                            preprocessing_info["sampling_rate_source_variable"] = (
+                                f"derived from {time_columns[0]} median positive interval ({step_ms:g} ms)"
+                            )
+
+                label_candidates = raw.columns.tolist()
+                preferred_label = (
+                    label_candidates.index("gesture_label")
+                    if "gesture_label" in label_candidates else 0
                 )
+                label_col = st.selectbox(
+                    "عمود تسمية الإيماءة",
+                    label_candidates,
+                    index=preferred_label,
+                    key="zip_label_col",
+                    help="استخدم العمود الموجود داخل CSV أو التسمية المستنتجة من اسم الملف عند توفرها.",
+                )
+                identifiers = [c for c in raw.columns if c != label_col]
+                candidates = raw.select_dtypes(include=np.number).columns.tolist()
+                likely_ids = [
+                    c for c in identifiers
+                    if any(k in c.lower() for k in [
+                        "subject", "participant", "person", "record", "session",
+                        "trial", "rep", "sample", "time", "index", "gesture",
+                        "source_file", "archive_member",
+                    ])
+                ]
+                channel_candidates = [c for c in candidates if c != label_col]
+                suggested_channels = [c for c in channel_candidates if c not in likely_ids]
+                channels = st.multiselect(
+                    "قنوات EMG الرقمية",
+                    channel_candidates,
+                    default=suggested_channels,
+                    key="zip_channels",
+                )
+                segment_candidates = [
+                    c for c in identifiers
+                    if any(k in c.lower() for k in [
+                        "subject", "participant", "person", "record", "session",
+                        "trial", "rep", "source_file", "archive_member",
+                    ])
+                ]
+                segment_defaults = [
+                    c for c in ("subject_id", "recording_id", "source_file")
+                    if c in segment_candidates
+                ]
+                segment_cols = st.multiselect(
+                    "أعمدة حدود التسجيلات",
+                    identifiers,
+                    default=segment_defaults,
+                    key="zip_segment_cols",
+                    help="هذه الأعمدة تمنع دمج النوافذ بين الأشخاص والتسجيلات المنفصلة.",
+                )
+                metadata_cols = list(segment_cols)
+                split_defaults = []
+                if "subject_id" in segment_cols and raw["subject_id"].nunique() >= 3:
+                    split_defaults = ["subject_id"]
+                elif "source_file" in segment_cols and raw["source_file"].nunique() >= 3:
+                    split_defaults = ["source_file"]
+                elif "recording_id" in segment_cols and raw["recording_id"].nunique() >= 3:
+                    split_defaults = ["recording_id"]
+                split_groups = st.multiselect(
+                    "مجموعات الفصل المستقل",
+                    segment_cols,
+                    default=split_defaults,
+                    key="zip_split_groups",
+                )
+
+                st.markdown("#### تقرير محتويات الأرشيف")
+                z1, z2, z3, z4 = st.columns(4)
+                z1.metric("ملفات CSV", f"{zip_summary['csv_files_loaded']:,}")
+                z2.metric("العينات", f"{zip_summary['combined_rows']:,}")
+                z3.metric("الأشخاص", f"{len(zip_summary['unique_subjects']):,}" if zip_summary["unique_subjects"] else "غير محدد")
+                z4.metric("الإيماءات", f"{len(zip_summary['unique_gestures']):,}" if zip_summary["unique_gestures"] else "غير محدد")
+                st.dataframe(zip_manifest, use_container_width=True, hide_index=True)
+                if zip_summary["schema_mismatches"]:
+                    st.warning(
+                        "بعض الملفات تختلف في أعمدتها. تم جمع الأعمدة المتاحة دون إسقاطها، "
+                        "لكن راجع جدول المحتويات والقيم المفقودة قبل المتابعة."
+                    )
+                if zip_summary["skipped_files"]:
+                    st.caption(
+                        "عناصر غير CSV لم تُحمّل: "
+                        + "، ".join(zip_summary["skipped_files"][:10])
+                    )
+                if zip_summary["numeric_conversion_invalid"]:
+                    st.warning(
+                        "عُثر على نصوص في أعمدة يفترض أن تكون رقمية وحُوّلت إلى قيم مفقودة قابلة للمراجعة: "
+                        + str(zip_summary["numeric_conversion_invalid"])
+                    )
+                if not zip_summary["unique_subjects"]:
+                    st.warning("لم يمكن استنتاج subject_id من الأعمدة أو أسماء الملفات. أضف معرّف الشخص أو راجعه يدويًا.")
+                if not zip_summary["unique_gestures"]:
+                    st.warning("لم يمكن استنتاج gesture_label من الأعمدة أو أسماء الملفات. اختر عمود الفئة الصحيح أو أصلح تسمية الملفات.")
+                if channels:
+                    raw_frame = raw.copy()
+                    raw_frame[label_col] = raw_frame[label_col].astype("string").str.strip()
+                    dataset_info = {
+                        "name": zip_upload.name,
+                        "kind": "ZIP collection of raw CSV recordings",
+                        "archive_files": zip_manifest["file"].tolist(),
+                        "archive_summary": zip_summary,
+                        "sha256": file_token,
+                        "raw_samples": int(len(raw_frame)),
+                        "channels": channels,
+                        "sampling_rate_hz": preprocessing_info.get("sampling_rate_hz"),
+                        "sampling_rate_source": preprocessing_info.get("sampling_rate_source_variable"),
+                        "subjects": zip_summary["unique_subjects"],
+                        "classes": zip_summary["unique_gestures"],
+                        "is_synthetic": False,
+                    }
+                    st.success(
+                        f"تمت قراءة {zip_summary['csv_files_loaded']:,} ملف CSV "
+                        f"وتجميع {len(raw_frame):,} عينة في ذاكرة المختبر."
+                    )
         except Exception as exc:
             raw_frame = None
             st.error(f"تعذر قراءة أرشيف ZIP: {exc}")
@@ -1256,6 +1371,48 @@ if st.session_state.get("preprocessing_meta") and st.session_state.get("processi
     preprocessing_info.update(st.session_state["preprocessing_meta"])
 
 if raw_frame is not None:
+    if label_col is not None and label_col in raw_frame.columns:
+        candidate_subject_cols = [
+            name for name in (subject_variable, "subject_id", "subject", "participant_id", "participant")
+            if name and name in raw_frame.columns
+        ]
+        candidate_recording_cols = [
+            name for name in ("recording_id", "trial_id", "segment_id", "source_file", "repetition")
+            if name in raw_frame.columns
+        ]
+        participants_detected = (
+            int(raw_frame[candidate_subject_cols[0]].nunique(dropna=True))
+            if candidate_subject_cols else None
+        )
+        recordings_detected = (
+            int(raw_frame[candidate_recording_cols[0]].nunique(dropna=True))
+            if candidate_recording_cols else None
+        )
+        missing_labels_detected = int(raw_frame[label_col].isna().sum())
+        missing_channels_detected = int(
+            raw_frame[channels].apply(pd.to_numeric, errors="coerce").isna().sum().sum()
+        ) if channels else None
+        sample_rate_detected = (
+            preprocessing_info.get("sampling_rate_hz")
+            or dataset_info.get("sampling_rate_hz")
+        )
+        intake_rows = [
+            {"Item": "Dataset / source", "Extracted information": dataset_info.get("name") or source_mode},
+            {"Item": "Uploaded file(s)", "Extracted information": ", ".join(dataset_info.get("files", [])) or "See uploader"},
+            {"Item": "Raw rows / samples", "Extracted information": f"{len(raw_frame):,}"},
+            {"Item": "Channels", "Extracted information": ", ".join(map(str, channels)) or "Not identified"},
+            {"Item": "Gesture classes", "Extracted information": ", ".join(sorted(raw_frame[label_col].dropna().astype(str).unique())) or "None found"},
+            {"Item": "Participants", "Extracted information": f"{participants_detected:,}" if participants_detected is not None else "Not identified"},
+            {"Item": "Recordings", "Extracted information": f"{recordings_detected:,}" if recordings_detected is not None else "Not identified"},
+            {"Item": "Sampling rate", "Extracted information": f"{sample_rate_detected:g} Hz" if sample_rate_detected else "Not documented"},
+            {"Item": "Missing labels / channel values", "Extracted information": f"{missing_labels_detected:,} / {missing_channels_detected:,}" if missing_channels_detected is not None else f"{missing_labels_detected:,} / Not available"},
+            {"Item": "Label source", "Extracted information": preprocessing_info.get("label_source") or label_col},
+        ]
+        st.markdown('<div class="section-kicker">DATA INTAKE · REVIEW BEFORE ANALYSIS</div>', unsafe_allow_html=True)
+        st.subheader("المعلومات الأساسية المستخرجة ومراجعتها")
+        st.dataframe(pd.DataFrame(intake_rows), use_container_width=True, hide_index=True)
+        if not sample_rate_detected:
+            st.info("تردد أخذ العينات غير موجود في الملف. أدخله من مصدر موثوق في إعدادات التجربة قبل استخدامه أو اعتماد أي وحدات زمنية.")
     st.subheader("جودة البيانات والمعالجة المسبقة")
     if mode.startswith("NinaPro") or mode.startswith("بيانات EMG"):
         if "label_variable" in preprocessing_info:
@@ -2208,6 +2365,7 @@ if feature_frame is not None:
                 payload = st.session_state.get("saved_report_payload")
                 try:
                     docx_report, pdf_report = build_thesis_reports(payload, figures)
+                    english_docx, english_pdf = build_english_study(payload, figures)
                     d1, d2 = st.columns(2)
                     with d1:
                         st.download_button(
@@ -2222,6 +2380,25 @@ if feature_frame is not None:
                             "تنزيل تقرير PDF ثنائي اللغة",
                             pdf_report,
                             "sEMG_thesis_report_bilingual.pdf",
+                            "application/pdf",
+                            use_container_width=True,
+                        )
+                    st.markdown("#### Brief study in English")
+                    st.caption("A concise, results-based study with figures, methods, test metrics and limitations. The evidence files are bundled below.")
+                    e1, e2 = st.columns(2)
+                    with e1:
+                        st.download_button(
+                            "Download English study — Word",
+                            english_docx,
+                            "sEMG_brief_study_english.docx",
+                            "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                            use_container_width=True,
+                        )
+                    with e2:
+                        st.download_button(
+                            "Download English study — PDF",
+                            english_pdf,
+                            "sEMG_brief_study_english.pdf",
                             "application/pdf",
                             use_container_width=True,
                         )
@@ -2255,6 +2432,8 @@ if feature_frame is not None:
                     )
                     experiment_package = io.BytesIO()
                     with zipfile.ZipFile(experiment_package, "w", zipfile.ZIP_DEFLATED) as archive:
+                        archive.writestr("study/sEMG_brief_study_english.docx", english_docx)
+                        archive.writestr("study/sEMG_brief_study_english.pdf", english_pdf)
                         archive.writestr("report/sEMG_thesis_report_bilingual.docx", docx_report)
                         archive.writestr("report/sEMG_thesis_report_bilingual.pdf", pdf_report)
                         archive.writestr(
@@ -2276,7 +2455,7 @@ if feature_frame is not None:
                         for figure in figures:
                             archive.writestr(f"figures/{figure['name']}.png", figure["png"])
                     st.download_button(
-                        "تنزيل حزمة التجربة الكاملة — Word + الرسوم + البيانات + النتائج",
+                        "Download complete package — English study + figures + data + results",
                         experiment_package.getvalue(),
                         "sEMG_complete_experiment_package.zip",
                         "application/zip",
