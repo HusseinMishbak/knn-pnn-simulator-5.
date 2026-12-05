@@ -292,7 +292,9 @@ def build_figures(raw_frame, feature_frame, label_col, features, experiment, cha
         names = sorted(class_values.unique())
         groups = [feature_frame.loc[class_values == c, chosen].dropna().to_numpy() for c in names]
         fig, ax = plt.subplots(figsize=(9, 4))
-        ax.boxplot(groups, labels=names, showfliers=False)
+        ax.boxplot(groups, showfliers=False)
+        ax.set_xticks(range(1, len(names) + 1))
+        ax.set_xticklabels(names)
         ax.set_title(f"Distribution of {chosen} across gesture classes")
         ax.set_xlabel("Gesture class")
         ax.set_ylabel(chosen)
