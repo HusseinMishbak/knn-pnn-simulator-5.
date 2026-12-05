@@ -518,8 +518,10 @@ if raw_frame is not None:
                     if filter_rate <= 0:
                         raise ValueError("أدخل تردد أخذ العينات الحقيقي قبل تفعيل المرشح.")
                     boundaries = [label_col, *segment_cols]
+                    order_col = "sample_index" if "sample_index" in processed.columns else None
                     processed, filter_details = preprocess_emg(
-                        processed, channels, filter_rate, bandpass, notch_hz, boundaries, filter_order
+                        processed, channels, filter_rate, bandpass, notch_hz, boundaries, filter_order,
+                        order_col=order_col,
                     )
                     preprocessing_info.update(filter_details)
                     preprocessing_info["filtering_enabled"] = True
@@ -577,9 +579,11 @@ if raw_frame is not None:
             try:
                 active = st.session_state.get("processed_raw", raw_frame).copy()
                 step = max(1, int(round(window * (1 - overlap/100))))
+                order_col = "sample_index" if "sample_index" in active.columns else None
                 extracted = extract_features(
                     active, label_col, channels, segment_cols,
                     int(window), step, selected_features, float(zc_threshold),
+                    order_col=order_col,
                 )
                 st.session_state["saved_features"] = extracted
                 st.session_state["features_label"] = label_col
