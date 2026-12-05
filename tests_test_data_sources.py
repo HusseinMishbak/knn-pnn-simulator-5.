@@ -87,7 +87,7 @@ class ZipSourceTests(unittest.TestCase):
         )
         self.assertEqual(len(cleaned), 3)
         self.assertTrue(pd.isna(cleaned.loc[2, "Channel 1"]))
-        self.assertEqual(log["numeric_values_coerced_to_missing"][" Channel 1 "], 1)
+        self.assertEqual(log["numeric_values_coerced_to_missing"]["Channel 1"], 1)
         self.assertEqual(log["rows_removed_total"], 0)
 
     def test_cleaning_can_optionally_remove_duplicates_and_invalid_rows(self):
