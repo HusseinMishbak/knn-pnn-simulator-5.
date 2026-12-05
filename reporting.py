@@ -279,16 +279,28 @@ def _make_docx(payload: dict, figures: list[dict]) -> bytes:
     _docx_text(doc, details_en)
     _docx_text(doc, details_ar, "ar")
     duration_ms = prep.get("window_duration_ms")
+    if duration_ms is None:
+        window_duration_en = (
+            f"{prep.get('window_samples', 'Not recorded')} samples "
+            "(sampling rate unavailable; duration in milliseconds not determined)"
+        )
+        window_duration_ar = (
+            f"{prep.get('window_samples', 'غير مسجل')} عينة "
+            "(تردد أخذ العينات غير متوفر؛ لم تُحدد المدة بالمللي ثانية)"
+        )
+    else:
+        window_duration_en = f"{_number(duration_ms, 2)} ms"
+        window_duration_ar = f"{_number(duration_ms, 2)} مللي ثانية"
     _docx_text(
         doc,
-        f"Window duration: {_number(duration_ms, 2)} ms; step: "
+        f"Window duration: {window_duration_en}; step: "
         f"{prep.get('step_samples', 'Not recorded')} samples; "
         f"filter segments processed: {prep.get('filter_segments_processed', 0)}; "
         f"filter segments skipped: {prep.get('filter_segments_skipped', 0)}.",
     )
     _docx_text(
         doc,
-        f"مدة النافذة: {_number(duration_ms, 2)} مللي ثانية؛ "
+        f"مدة النافذة: {window_duration_ar}؛ "
         f"خطوة الانتقال: {prep.get('step_samples', 'غير مسجل')} عينة؛ "
         f"المقاطع التي رُشحت: {prep.get('filter_segments_processed', 0)}؛ "
         f"المقاطع التي لم ترشح: {prep.get('filter_segments_skipped', 0)}.",
