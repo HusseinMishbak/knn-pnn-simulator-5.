@@ -22,8 +22,7 @@ from reporting import build_thesis_reports
 from signal_processing import preprocess_emg
 
 st.set_page_config(
-    page_title="sEMG Scientific Lab | مختبر sEMG العلمي",
-    page_icon="🧪",
+    page_title="مختبر التحليل العلمي لإشارات العضلات السطحية | sEMG",
     layout="wide",
 )
 st.markdown("""
@@ -39,7 +38,7 @@ st.markdown("""
 }
 html, body, [class*="css"], .stApp { direction: rtl; text-align: right; }
 .stApp { background: var(--research-ground); color: var(--research-ink); }
-.block-container { max-width: 1480px; padding: 1.5rem 2rem 3rem; }
+.block-container { max-width: 1280px; padding: 1.5rem 2rem 3rem; margin-left: auto; margin-right: auto; }
 [data-testid="stSidebar"] {
   background: #FFFFFF;
   border-left: 1px solid var(--research-line);
@@ -48,10 +47,21 @@ html, body, [class*="css"], .stApp { direction: rtl; text-align: right; }
 [data-testid="stSidebar"] [data-testid="stMarkdownContainer"] p,
 [data-testid="stSidebar"] label { color: #475569 !important; }
 [data-testid="stSidebar"] hr { border-color: var(--research-line); }
-h1, h2, h3, h4 { color: var(--research-ink); letter-spacing: -0.015em; }
-h1 { font-weight: 720 !important; font-size: 1.9rem !important; }
-h2 { font-weight: 700 !important; font-size: 1.4rem !important; }
-h3 { font-weight: 680 !important; font-size: 1.15rem !important; }
+.main .block-container h1,
+.main .block-container h2,
+.main .block-container h3,
+.main .block-container h4 {
+  color: var(--research-ink);
+  letter-spacing: -0.01em;
+  text-align: center;
+}
+.main .block-container h1 { font-weight: 720 !important; font-size: 1.9rem !important; }
+.main .block-container h2 { font-weight: 700 !important; font-size: 1.4rem !important; }
+.main .block-container h3 { font-weight: 680 !important; font-size: 1.15rem !important; }
+[data-testid="stSidebar"] h1,
+[data-testid="stSidebar"] h2,
+[data-testid="stSidebar"] h3,
+[data-testid="stSidebar"] h4 { text-align: right !important; }
 p, li, label { line-height: 1.65; }
 [data-testid="stMetric"] {
   background: var(--research-paper);
@@ -106,49 +116,77 @@ p, li, label { line-height: 1.65; }
 [data-testid="stAlert"] { border-radius: 6px; }
 code, pre { direction: ltr; text-align: left; }
 .research-header {
+  max-width: 1120px;
+  margin: .25rem auto 1.5rem;
+  padding: 1.7rem 2rem 1.55rem;
   background: #FFFFFF;
   border: 1px solid var(--research-line);
-  border-top: 3px solid var(--research-accent);
+  border-bottom: 3px solid var(--research-accent);
   border-radius: 6px;
-  padding: 1.35rem 1.6rem 1.25rem;
-  margin: .25rem 0 1.2rem;
   box-shadow: none;
+  text-align: center;
 }
 .research-eyebrow {
   color: var(--research-muted);
-  font-size: .72rem;
+  font-size: .7rem;
   font-weight: 700;
-  letter-spacing: .09em;
-  margin-bottom: .45rem;
+  letter-spacing: .1em;
+  margin-bottom: .6rem;
+  text-align: center;
 }
 .research-title {
+  max-width: 1040px;
+  margin: 0 auto .55rem;
   color: var(--research-ink);
   font-size: clamp(1.45rem, 2.7vw, 2rem);
-  line-height: 1.35;
-  font-weight: 760;
-  margin: 0 0 .45rem;
+  line-height: 1.5;
+  font-weight: 740;
+  text-align: center;
 }
 .research-subtitle {
   color: #526174;
   font-size: .94rem;
-  line-height: 1.75;
-  max-width: 950px;
+  line-height: 1.85;
+  max-width: 900px;
+  margin: 0 auto;
+  text-align: center;
+}
+.research-source-line {
+  max-width: 920px;
+  margin: 1rem auto 0;
+  padding-top: .8rem;
+  border-top: 1px solid var(--research-line);
+  color: #5B6877;
+  font-size: .84rem;
+  line-height: 1.8;
+  text-align: center;
 }
 .section-kicker {
   color: var(--research-accent);
   font-size: .72rem;
   font-weight: 760;
   letter-spacing: .075em;
-  margin: 1rem 0 .2rem;
+  margin: 1.15rem auto .3rem;
   text-transform: uppercase;
+  text-align: center;
+}
+.section-kicker:after {
+  content: "";
+  display: block;
+  width: 34px;
+  height: 2px;
+  margin: .5rem auto 0;
+  background: var(--research-accent);
 }
 [data-testid="stCaptionContainer"] { color: var(--research-muted); }
 hr { border-color: var(--research-line); }
 @media (max-width: 700px) {
   .block-container { padding: .8rem .75rem 2rem; }
-  .research-header { padding: 1rem; }
+  .research-header { padding: 1rem .85rem; }
+  .research-title { font-size: 1.42rem; }
+  .research-subtitle { font-size: .88rem; }
   [data-testid="stMetric"] { padding: 10px 11px; }
-  h1 { font-size: 1.55rem !important; }
+  .main .block-container h1 { font-size: 1.55rem !important; }
 }
 </style>
 """, unsafe_allow_html=True)
@@ -340,11 +378,17 @@ def make_report_payload(dataset, preprocessing, split_counts, split_strategy,
 
 st.markdown("""
 <header class="research-header">
-  <div class="research-eyebrow">SURFACE ELECTROMYOGRAPHY · RESEARCH ANALYSIS ENVIRONMENT</div>
+  <div class="research-eyebrow">SURFACE EMG · RESEARCH ANALYSIS</div>
   <div class="research-title">مختبر التحليل العلمي لإشارات العضلات السطحية <span dir="ltr">(sEMG)</span></div>
   <div class="research-subtitle">
-    بيئة موحّدة لإدارة مصادر البيانات، ومراجعة جودة الإشارات، وتجهيزها، واستخراج الخصائص،
-    وتقييم نماذج التصنيف، وتوثيق الإجراءات والنتائج لأغراض البحث العلمي.
+    بيئة بحثية لإدارة البيانات الخام، ومراجعة جودة الإشارات، ومعالجتها، واستخراج الخصائص،
+    وتقييم نماذج التصنيف، وتوثيق الإجراءات والنتائج بأسلوب قابل للمراجعة وإعادة التنفيذ.
+  </div>
+  <div class="research-source-line">
+    <strong>مصادر البيانات:</strong>
+    ملفات MATLAB بصيغة MAT، وملفات CSV للإشارات الخام أو الخصائص المستخرجة،
+    وأرشيف ZIP يضم عدة تسجيلات CSV. يفحص المختبر بنية الملفات ومعرّفات المشاركين
+    والتسجيلات قبل بدء المعالجة والتحليل.
   </div>
 </header>
 """, unsafe_allow_html=True)
@@ -357,7 +401,7 @@ with st.expander("مبادئ النزاهة العلمية وحدود المنص
     )
 
 with st.sidebar:
-    st.header("1. مصدر البيانات")
+    st.header("مصدر البيانات")
     mode = st.radio(
         "نوع الإدخال",
         [
@@ -370,14 +414,14 @@ with st.sidebar:
         ],
     )
     st.divider()
-    st.header("2. تقسيم التجربة")
+    st.header("تصميم التجربة")
     test_size = st.slider("نسبة الاختبار النهائي", .10, .35, .20, .05)
     val_size = st.slider("نسبة التحقق", .10, .35, .20, .05)
     seed = int(st.number_input("البذرة العشوائية", 0, 999999, 17))
     if test_size + val_size >= .70:
         st.error("يجب أن يكون مجموع نسبتي التحقق والاختبار أقل من 70%.")
     st.divider()
-    st.header("3. إعداد النماذج")
+    st.header("إعداد النماذج")
     tuning_mode = st.radio("اختيار المعلمات", ["بحث تلقائي باستخدام Validation", "قيم يدوية"])
     manual_k = st.slider("K في KNN", 1, 31, 5)
     manual_sigma = st.slider("σ في PNN", .05, 4.0, .70, .05)
@@ -650,7 +694,7 @@ elif mode == "CSV بإشارات EMG خام":
             st.error(f"تعذر قراءة CSV: {exc}")
 
 elif mode == "ملف مضغوط ZIP — مجموعة تسجيلات":
-    st.subheader("مصدر البيانات | ملف مضغوط")
+    st.subheader("استيراد مجموعة بيانات مضغوطة")
     st.write(
         "ارفع أرشيف ZIP يحتوي ملفات CSV للتسجيلات الخام. سيقرأ المختبر الملفات مباشرة من الأرشيف "
         "دون استخراجها إلى مجلد عام، ويفحص الأسماء والبنية والحجم والتوافق قبل جمعها."
@@ -872,7 +916,7 @@ if st.session_state.get("preprocessing_meta") and st.session_state.get("processi
     preprocessing_info.update(st.session_state["preprocessing_meta"])
 
 if raw_frame is not None:
-    st.subheader("4. جودة البيانات والمعالجة المسبقة")
+    st.subheader("جودة البيانات والمعالجة المسبقة")
     if mode.startswith("NinaPro") or mode.startswith("بيانات EMG"):
         if "label_variable" in preprocessing_info:
             label_col = preprocessing_info["label_variable"]
@@ -1062,7 +1106,7 @@ if raw_frame is not None:
                 st.pyplot(fig, use_container_width=True)
                 plt.close(fig)
 
-        st.subheader("5. استخراج الخصائص")
+        st.subheader("استخراج الخصائص")
         window = st.number_input("طول النافذة بالعينات", min_value=16, max_value=20000, value=200, step=16)
         overlap = st.slider("تداخل النوافذ (%)", 0, 90, 50, 5)
         selected_features = st.multiselect(
@@ -1220,7 +1264,7 @@ if feature_frame is not None:
             q2.metric("صفوف مكررة بالكامل", f"{int(feature_frame.duplicated().sum()):,}")
             q3.metric("خصائص رقمية", f"{len(numeric_for_qc):,}")
             st.caption("يُفحص التكرار على مستوى صف الخصائص الكامل؛ لا يُحذف أي صف تلقائيًا حتى لا تتغير البيانات دون مراجعة.")
-        st.subheader("6. معاينة جدول الخصائص")
+        st.subheader("مراجعة جدول الخصائص")
         st.dataframe(feature_frame.head(12), use_container_width=True)
         c1, c2, c3 = st.columns(3)
         c1.metric("عدد النوافذ", f"{len(feature_frame):,}")
@@ -1264,7 +1308,7 @@ if feature_frame is not None:
             key="evaluation_mode",
         )
         if evaluation_mode == "تقييم مستقل بين الأشخاص (LOSO)":
-            st.subheader("7. التقييم المستقل بين الأشخاص")
+            st.subheader("التقييم المستقل بين الأشخاص")
             st.write(
                 "يحجز التطبيق مشاركًا كاملًا للاختبار في كل طية، ويضبط K وσ على تسجيلات مستقلة "
                 "من بقية المشاركين. لا يدخل الشخص المختبَر في التدريب أو التطبيع أو اختيار المعلمات."
@@ -1384,7 +1428,7 @@ if feature_frame is not None:
                     "على التعميم السكاني، ولا تستنتج دلالة إحصائية من متوسط هذه الطيات."
                 )
         else:
-            st.subheader("7. تجارب KNN وPNN")
+            st.subheader("تجارب KNN وPNN")
             person_split_cols = [
                 name for name in split_groups
                 if any(token in str(name).lower() for token in ("subject", "subj", "participant", "person"))
@@ -1554,7 +1598,7 @@ if feature_frame is not None:
                     )
 
                 st.divider()
-                st.subheader("8. توليد تقرير مشروع التخرج")
+                st.subheader("تقرير مشروع التخرج")
                 st.write(
                     "ينشئ التطبيق فصلًا للبيانات والمعالجة وتصميم التجربة والنتائج والمناقشة وقابلية إعادة التجربة. "
                     "لا يخترع مراجع أو نتائج أو قيم دلالة إحصائية."
@@ -1610,13 +1654,22 @@ if feature_frame is not None:
                 except Exception as exc:
                     st.error(f"تعذر إنشاء ملفات التقرير: {exc}")
 else:
-    st.markdown("### ابدأ برفع ملف MAT أو CSV من الشريط الجانبي")
-    st.markdown(
-        "- **NinaPro / MAT:** اختر مصفوفة sEMG ومتغير الفئة مثل restimulus أو stimulus، ثم راجع متغيرات التكرار.\n"
-        "- **EMG خاص / MAT أو CSV خام:** حدد عمود الفئة والقنوات ومعرّفات التسجيل.\n"
-        "- **CSV بخصائص مستخرجة:** استخدمه مباشرةً مع عمود الفئة ومعرّف الشخص/التسجيل عند توفره.\n"
-        "- **البيانات الاصطناعية:** لاختبار أن البرنامج يعمل فقط، وليست لنتائج مشروع التخرج."
-    )
+    st.markdown("""
+    <div class="research-header">
+      <div class="research-eyebrow">DATASET WORKSPACE · START HERE</div>
+      <div class="research-title">ابدأ باختيار مصدر البيانات</div>
+      <div class="research-subtitle">
+        اختر نوع البيانات من قائمة مصدر البيانات، ثم اتبع إعدادات الاستيراد والفحص.
+        بعد تحميل الإشارات، يمكنك مراجعة الجودة وتنظيف نسخة التحليل واستخراج الخصائص
+        قبل تشغيل تجارب KNN وPNN.
+      </div>
+      <div class="research-source-line">
+        <strong>المدخلات المدعومة:</strong>
+        MATLAB MAT · CSV خام · ZIP يحتوي تسجيلات CSV · CSV للخصائص المستخرجة.
+        البيانات الاصطناعية متاحة لاختبار وظائف البرنامج فقط.
+      </div>
+    </div>
+    """, unsafe_allow_html=True)
 
 with st.expander("تعريفات الخصائص والحدود المنهجية"):
     st.markdown(
