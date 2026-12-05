@@ -91,8 +91,9 @@ def _read_csv_bytes(payload: bytes, member_name: str) -> pd.DataFrame:
     frame.columns = normalized
 
     # Empty lines carry no samples and can safely be omitted with an audit count.
-    frame.attrs["empty_rows_removed"] = int(frame.isna().all(axis=1).sum())
+    empty_rows_removed = int(frame.isna().all(axis=1).sum())
     frame = frame.dropna(how="all").reset_index(drop=True)
+    frame.attrs["empty_rows_removed"] = empty_rows_removed
     if frame.empty:
         raise ValueError(f"لا توجد عينات بعد استبعاد الصفوف الفارغة في {member_name}.")
 
@@ -297,7 +298,15 @@ def clean_raw_dataset(
     drop_invalid_signal_rows: bool = False,
 ) -> tuple[pd.DataFrame, dict]:
     """Create a traceable analysis copy; never overwrite the imported source."""
-    missing = [c for c in [label_col, *channel_cols] if c not in frame.columns]
+    original_columns = list(frame.columns)
+    normalized_columns = [str(c).replace("\ufeff", "").strip() for c in original_columns]
+    if len(set(normalized_columns)) != len(normalized_columns) or any(not c for c in normalized_columns):
+        raise ValueError("أسماء الأعمدة غير صالحة أو مكررة بعد إزالة المسافات.")
+
+    column_map = dict(zip(original_columns, normalized_columns))
+    label_col = column_map.get(label_col, label_col)
+    channel_cols = [column_map.get(c, c) for c in channel_cols]
+    missing = [c for c in [label_col, *channel_cols] if c not in normalized_columns]
     if missing:
         raise ValueError("أعمدة غير موجودة للتنظيف: " + ", ".join(missing))
 
@@ -310,8 +319,7 @@ def clean_raw_dataset(
         "operations": [],
     }
 
-    normalized_columns = [str(c).replace("\ufeff", "").strip() for c in cleaned.columns]
-    if normalized_columns != list(cleaned.columns):
+    if normalized_columns != original_columns:
         cleaned.columns = normalized_columns
         log["operations"].append("trimmed column-name whitespace")
 
