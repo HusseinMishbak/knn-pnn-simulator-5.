@@ -139,31 +139,41 @@ def build_figures(raw_frame, feature_frame, label_col, features, experiment, cha
                "الشكل: مقارنة KNN وPNN على قسم الاختبار النهائي.", fig)
 
     y_true = np.asarray(experiment["y_test_encoded"], dtype=int)
-    probs = np.asarray(experiment["pnn_probabilities"], dtype=float)
-    if len(classes) >= 2 and probs.shape == (len(y_true), len(classes)):
+    if len(classes) >= 2:
         if len(classes) == 2:
             y_bin = np.column_stack([(y_true == index).astype(int) for index in range(2)])
         else:
             y_bin = label_binarize(y_true, classes=np.arange(len(classes)))
-        fig, ax = plt.subplots(figsize=(7, 5))
-        curves = 0
-        for index, name in enumerate(classes):
-            if len(np.unique(y_bin[:, index])) < 2:
+        probability_sets = {
+            "KNN": np.asarray(experiment["knn_probabilities"], dtype=float),
+            "PNN": np.asarray(experiment["pnn_probabilities"], dtype=float),
+        }
+        for model_name, probs in probability_sets.items():
+            if probs.shape != (len(y_true), len(classes)):
                 continue
-            fpr, tpr, _ = roc_curve(y_bin[:, index], probs[:, index])
-            ax.plot(fpr, tpr, label=f"{name} (AUC={auc(fpr, tpr):.3f})")
-            curves += 1
-        if curves:
-            ax.plot([0, 1], [0, 1], linestyle="--", label="Chance")
-            ax.set_xlabel("False positive rate")
-            ax.set_ylabel("True positive rate")
-            ax.set_title("PNN one-vs-rest ROC curves — final test")
-            ax.legend(fontsize=8, loc="lower right")
-            fig.tight_layout()
-            add_figure(items, "pnn_roc", "Figure: PNN one-vs-rest ROC curves for test classes where both outcomes are present.",
-                       "الشكل: منحنيات ROC بنمط واحد مقابل البقية لنموذج PNN للفئات التي تتوفر لها الحالتان.", fig)
-        else:
-            plt.close(fig)
+            fig, ax = plt.subplots(figsize=(7, 5))
+            curves = 0
+            for index, class_name in enumerate(classes):
+                if len(np.unique(y_bin[:, index])) < 2:
+                    continue
+                fpr, tpr, _ = roc_curve(y_bin[:, index], probs[:, index])
+                ax.plot(fpr, tpr, label=f"{class_name} (AUC={auc(fpr, tpr):.3f})")
+                curves += 1
+            if curves:
+                ax.plot([0, 1], [0, 1], linestyle="--", label="Chance")
+                ax.set_xlabel("False positive rate")
+                ax.set_ylabel("True positive rate")
+                ax.set_title(f"{model_name} one-vs-rest ROC curves — final test")
+                ax.legend(fontsize=8, loc="lower right")
+                fig.tight_layout()
+                add_figure(
+                    items, f"{model_name.lower()}_roc",
+                    f"Figure: {model_name} one-vs-rest ROC curves on the final test partition.",
+                    f"الشكل: منحنيات ROC بنمط واحد مقابل البقية لنموذج {model_name} على قسم الاختبار النهائي.",
+                    fig,
+                )
+            else:
+                plt.close(fig)
     return items
 
 
