@@ -14,7 +14,7 @@ def _store_numeric(out: dict[str, np.ndarray], name: str, value: Any) -> None:
         arr = np.asarray(value)
     except Exception:
         return
-    if arr.dtype.kind in "biufc" and arr.size:
+    if arr.dtype.kind in "biufcUS" and arr.size:
         out[name] = np.squeeze(arr)
 
 
