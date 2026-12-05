@@ -40,6 +40,7 @@ def _choose_window(
     sampling_rate: float | None,
     target_window_ms: float = DEFAULT_WINDOW_MS,
     overlap_percent: int = DEFAULT_OVERLAP_PERCENT,
+    fallback_window_samples: int = 200,
 ) -> tuple[int, int, int]:
     grouping = [label_col, *boundary_cols]
     runs = list(_contiguous_runs(frame, grouping, order_col))
@@ -49,7 +50,7 @@ def _choose_window(
     max_run = max(lengths)
     target_samples = (
         int(round(sampling_rate * target_window_ms / 1000.0))
-        if sampling_rate else 200
+        if sampling_rate else int(fallback_window_samples)
     )
     window = min(max(16, target_samples), max_run)
     if window < 16:
@@ -71,6 +72,7 @@ def run_complete_experiment(
     seed: int = DEFAULT_SEED,
     selected_features: Sequence[str] = DEFAULT_FEATURES,
     window_duration_ms: float = DEFAULT_WINDOW_MS,
+    window_samples_if_unknown: int = 200,
     overlap_percent: int = DEFAULT_OVERLAP_PERCENT,
     apply_bandpass: bool = True,
     notch_hz: float | None = None,
@@ -131,6 +133,8 @@ def run_complete_experiment(
     rate = _usable_sampling_rate(sampling_rate_hz)
     if not np.isfinite(float(window_duration_ms)) or float(window_duration_ms) <= 0:
         raise ValueError("مدة النافذة يجب أن تكون أكبر من صفر مللي ثانية.")
+    if int(window_samples_if_unknown) < 16:
+        raise ValueError("طول النافذة بالعينات يجب ألا يقل عن 16 عينة.")
     if int(overlap_percent) < 0 or int(overlap_percent) > 90:
         raise ValueError("نسبة تداخل النوافذ يجب أن تكون بين 0 و90%.")
     if int(filter_order) < 1 or int(filter_order) > 10:
@@ -140,6 +144,7 @@ def run_complete_experiment(
         cleaned, label_col, boundaries, order_col, rate,
         target_window_ms=float(window_duration_ms),
         overlap_percent=int(overlap_percent),
+        fallback_window_samples=int(window_samples_if_unknown),
     )
 
     processed = cleaned.copy()
@@ -357,7 +362,9 @@ def run_complete_experiment(
         "filter_segments_skipped": int(filter_details.get("segments_skipped_or_partially_skipped", 0)),
         "window_samples": int(window),
         "window_duration_ms": float(window / rate * 1000.0) if rate else None,
-        "target_window_duration_ms": float(window_duration_ms),
+        "target_window_duration_ms": float(window_duration_ms) if rate else None,
+        "window_unit": "milliseconds" if rate else "samples",
+        "window_samples_if_unknown": int(window_samples_if_unknown) if rate is None else None,
         "overlap_percent": int(overlap_percent),
         "step_samples": int(step),
         "max_contiguous_run_samples": int(max_run),
