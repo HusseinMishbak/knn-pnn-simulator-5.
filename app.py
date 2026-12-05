@@ -764,8 +764,10 @@ if mode in ("NinaPro / MATLAB MAT", "بيانات EMG خاصة / MATLAB MAT"):
                         f"تمت قراءة {len(file_payloads)} ملف/ملفات: "
                         f"{len(raw_frame):,} عينة × {len(channel_indices)} قناة."
                     )
-else:
-
+        except Exception as exc:
+            raw_frame = None
+            st.error(f"تعذر فتح ملفات MAT: {exc}")
+elif mode == "CSV بإشارات EMG خام":
     upload = st.file_uploader("ارفع CSV: صف لكل عينة زمنية وعمود لكل قناة", type=["csv"], key="raw_csv")
     if upload is not None:
         file_bytes = upload.getvalue()
