@@ -38,6 +38,16 @@ class AutomaticExperimentDesignTests(unittest.TestCase):
         self.assertEqual(result["validation_size"], 0.20)
         self.assertEqual(result["seed"], 17)
 
+    def test_subject_split_takes_priority_over_feasible_recording_split(self):
+        frame = self.make_frame(subjects=3, recordings_per_class=2)
+        result = recommend_experiment_design(
+            frame, "gesture_label",
+            group_candidates=["recording_id", "subject_id"],
+            preferred_groups=["recording_id"],
+        )
+        self.assertEqual(result["status"], "ready")
+        self.assertEqual(result["split_groups"], ["subject_id"])
+
     def test_accepts_recording_split_when_classes_span_three_recordings(self):
         frame = self.make_frame(subjects=1, recordings_per_class=3)
         result = recommend_experiment_design(
