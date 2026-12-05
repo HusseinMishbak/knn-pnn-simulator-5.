@@ -365,5 +365,40 @@ class CoreTests(unittest.TestCase):
             )
 
 
+    def test_cross_subject_loso_supports_two_recordings_per_class(self):
+        rng = np.random.default_rng(2027)
+        rows = []
+        centers = {
+            "Resting": np.array([0.0, 0.0, 0.2]),
+            "Fist": np.array([2.0, 1.5, 2.2]),
+        }
+        for subject in ("P1", "P2"):
+            for gesture, center in centers.items():
+                for recording in range(1, 3):
+                    recording_id = f"{subject}_{gesture}_R{recording:02d}"
+                    for _ in range(6):
+                        values = center + rng.normal(0, 0.1, 3)
+                        rows.append({
+                            "subject_id": subject,
+                            "recording_id": recording_id,
+                            "gesture_label": gesture,
+                            "f1": values[0],
+                            "f2": values[1],
+                            "f3": values[2],
+                        })
+        frame = pd.DataFrame(rows)
+        result = run_cross_subject_evaluation(
+            frame, ["f1", "f2", "f3"], "gesture_label",
+            "subject_id", ["recording_id"], validation_size=.2,
+            auto_tune=False, knn_k=3, pnn_sigma=.5, seed=41,
+        )
+        self.assertEqual(len(result["folds"]), 2)
+        for fold in result["folds"]:
+            self.assertEqual(fold["validation_folds"], 2)
+            self.assertAlmostEqual(fold["validation_fraction"], 0.5)
+            self.assertGreater(fold["train_windows"], 0)
+            self.assertGreater(fold["validation_windows"], 0)
+
+
 if __name__ == "__main__":
     unittest.main()
