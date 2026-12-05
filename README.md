@@ -99,6 +99,8 @@ The refreshed interface provides a dataset overview with feature-window, class, 
 - KNN K and PNN Sigma are tuned on a recording-disjoint validation subset drawn only from the training pool.
 - StandardScaler is fitted on training data only. The held-out participant is excluded from scaling, fitting, and hyperparameter tuning.
 - Every participant must contain the same gesture classes, and enough independent recordings per class must exist to form validation without overlap.
+- The validation fold count adapts to the number of independent recordings available per class. With only two recordings per class, it uses two grouped folds, so validation is approximately 50% of the training pool. The effective fraction is displayed in the fold table. This avoids splitting overlapping windows at random but leaves a smaller fitting set.
+
 - The app exports predictions, participant-level metrics, and validation tuning logs as CSV.
 
 **Methodological caution:** With only two participants, LOSO produces only two directional folds. Treat these scores as preliminary descriptive results, not reliable evidence of population-level generalization or a basis for statistical significance testing. Increase participant and recording counts before making broad claims.
