@@ -590,11 +590,6 @@ if mode in ("NinaPro / MATLAB MAT", "بيانات EMG خاصة / MATLAB MAT"):
                     f"التسجيلات المستقلة: {dataset_info['recordings']:,}."
                 )
             else:
-                st.caption(
-                    "لم تُكتشف بنية <gesture>_ch1/ch2؛ سيستخدم التطبيق مستورد MAT العام."
-                )
-
-            else:
                 signal_candidates = []
                 for name, value in variables.items():
                     try:
