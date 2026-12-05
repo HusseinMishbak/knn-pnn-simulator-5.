@@ -96,12 +96,18 @@ def inspect_csv_zip(zip_bytes: bytes) -> dict[str, Any]:
         total_uncompressed = 0
         csv_members: list[dict[str, Any]] = []
         ignored: list[str] = []
+        seen_names: set[str] = set()
 
         for info in infos:
-            if info.is_dir():
-                continue
             if not _safe_member_name(info.filename):
                 raise ValueError(f"مسار ملف غير آمن داخل الأرشيف: {info.filename}")
+            if info.filename in seen_names:
+                raise ValueError(
+                    f"اسم ملف مكرر داخل الأرشيف وغير واضح أي نسخة يجب استخدامها: {info.filename}"
+                )
+            seen_names.add(info.filename)
+            if info.is_dir():
+                continue
 
             # Ignore macOS metadata and common OS-generated files.
             base = PurePosixPath(info.filename).name
