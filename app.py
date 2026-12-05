@@ -1035,7 +1035,7 @@ elif mode == "CSV بإشارات EMG خام":
 elif mode == "ملف مضغوط ZIP — مجموعة تسجيلات":
     st.subheader("استيراد مجموعة بيانات مضغوطة")
     st.write(
-        "ارفع أرشيف ZIP يحتوي ملفات CSV للتسجيلات الخام. سيقرأ المختبر الملفات مباشرة من الأرشيف "
+        "ارفع أرشيف ZIP يحتوي ملفات MAT أو CSV للتسجيلات. سيقرأ المختبر الملفات مباشرة من الأرشيف "
         "دون استخراجها إلى مجلد عام، ويفحص الأسماء والبنية والحجم والتوافق قبل جمعها."
     )
     st.caption(
@@ -1080,13 +1080,17 @@ elif mode == "ملف مضغوط ZIP — مجموعة تسجيلات":
                     for (filename, variables), (_, layout) in zip(loaded, paired_layouts):
                         if layout["gesture_codes"] != reference["gesture_codes"] or layout["shape"] != reference["shape"]:
                             raise ValueError(f"بنية ملف {filename} تختلف عن بقية ملفات MAT داخل الأرشيف.")
-                        frame_i, _, _ = build_paired_gesture_mat_frame(variables, subject_id=filename.rsplit("/", 1)[-1].rsplit(".", 1)[0], source_file=filename)
+                        stem = filename.rsplit("/", 1)[-1].rsplit(".", 1)[0]
+                        match = re.search(r"(?:^|[_-])(?:p|s|subject|participant)(\d+)(?:[_-]|$)", stem, re.I)
+                        parsed_subject = f"S{match.group(1)}" if match else stem
+                        frame_i, _, _ = build_paired_gesture_mat_frame(variables, subject_id=parsed_subject, source_file=filename)
+                        frame_i["subject_id"] = parsed_subject if match else pd.NA
                         frames.append(frame_i)
                     raw = pd.concat(frames, ignore_index=True)
                     label_col = "gesture_label"
                     channels = ["ch_01", "ch_02"]
-                    subject_variable = "subject_id"
-                    subject_ids = sorted(raw["subject_id"].astype(str).unique().tolist())
+                    subject_ids = sorted(raw["subject_id"].dropna().astype(str).unique().tolist())
+                    subject_variable = "subject_id" if len(subject_ids) == len(loaded) else None
                     classes = sorted(raw[label_col].astype(str).unique().tolist())
                     recordings = int(raw["recording_id"].nunique())
                     layout_note = "paired gesture/channel matrices"
