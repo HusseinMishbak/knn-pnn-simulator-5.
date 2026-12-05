@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 
+import numpy as np
 import pandas as pd
 
 
@@ -29,7 +30,7 @@ def _minimum_groups_per_class(
     group_columns: Sequence[str],
 ) -> int:
     required = [label_column, *group_columns]
-    clean = frame[required].copy().replace([float("inf"), float("-inf")], pd.NA).dropna()
+    clean = frame[required].copy().replace([np.inf, -np.inf], np.nan).dropna()
     if clean.empty:
         return 0
     clean[label_column] = clean[label_column].astype(str)
