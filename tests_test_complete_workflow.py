@@ -75,6 +75,9 @@ class CompleteExperimentWorkflowTests(unittest.TestCase):
             set(result["dataset"]["classes"]),
             {"Resting", "Fist"},
         )
+        self.assertNotIn("subject_id", result["model_feature_columns"])
+        self.assertNotIn("recording_id", result["model_feature_columns"])
+        self.assertTrue(result["feature_summary"])
         self.assertEqual(
             set(result["split_class_counts"]["test"]),
             {"Resting", "Fist"},
