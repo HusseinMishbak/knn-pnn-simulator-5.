@@ -226,6 +226,34 @@ def _make_docx(payload: dict, figures: list[dict]) -> bytes:
             "ar",
         )
 
+    feature_summary = payload.get("feature_summary", [])
+    if feature_summary:
+        doc.add_heading("Descriptive feature statistics by gesture", level=2)
+        summary_table = doc.add_table(rows=1, cols=6)
+        summary_table.style = "Light Shading Accent 1"
+        for cell, value in zip(
+            summary_table.rows[0].cells,
+            ["Gesture class", "Feature", "Windows (n)", "Mean", "SD", "Median"],
+        ):
+            cell.text = value
+        for record in feature_summary:
+            cells = summary_table.add_row().cells
+            values = [
+                record.get("class", ""),
+                record.get("feature", ""),
+                record.get("count", ""),
+                _number(record.get("mean")),
+                _number(record.get("std")),
+                _number(record.get("median")),
+            ]
+            for cell, value in zip(cells, values):
+                cell.text = str(value)
+        _docx_text(
+            doc,
+            "الإحصاءات الوصفية للخصائص حسب فئة الحركة. يعرض التقرير حتى أول 20 خاصية مختارة لتجنب اتساع الجداول؛ تبقى جميع الخصائص متاحة في ملف الخصائص CSV.",
+            "ar",
+        )
+
     if ds.get("is_synthetic"):
         _docx_text(doc, "CRITICAL: this run uses synthetic demonstration data. Its scores are software-pipeline checks only and must not be reported as empirical findings from human sEMG recordings.", "en")
         _docx_text(doc, "تنبيه جوهري: تستخدم هذه التجربة بيانات اصطناعية توضيحية. تُعد نتائجها فحصًا لمسار البرنامج فقط ولا يجوز عرضها بوصفها نتائج تجريبية لقياسات sEMG بشرية.", "ar")
