@@ -466,6 +466,21 @@ elif mode == "CSV بإشارات EMG خام":
             raw = pd.read_csv(upload)
             if raw.empty:
                 raise ValueError("ملف CSV لا يحتوي صفوفًا.")
+            time_columns = [
+                name for name in raw.columns
+                if str(name).strip().lower() in {"time (ms)", "time_ms", "time (milliseconds)"}
+            ]
+            if time_columns:
+                time_values = pd.to_numeric(raw[time_columns[0]], errors="coerce").dropna().to_numpy(float)
+                positive_steps = np.diff(time_values)
+                positive_steps = positive_steps[positive_steps > 0]
+                if len(positive_steps):
+                    step_ms = float(np.median(positive_steps))
+                    if step_ms > 0 and np.allclose(positive_steps, step_ms, rtol=1e-3, atol=1e-9):
+                        preprocessing_info["sampling_rate_hz"] = 1000.0 / step_ms
+                        preprocessing_info["sampling_rate_source_variable"] = (
+                            f"derived from {time_columns[0]} median positive interval ({step_ms:g} ms)"
+                        )
             label_col = st.selectbox("عمود تسمية الحركة", raw.columns.tolist(), key="csv_raw_label")
             identifiers = [c for c in raw.columns if c != label_col]
             candidates = raw.select_dtypes(include=np.number).columns.tolist()
@@ -497,6 +512,8 @@ elif mode == "CSV بإشارات EMG خام":
                     "sha256": file_token,
                     "raw_samples": int(len(raw_frame)),
                     "channels": channels,
+                    "sampling_rate_hz": preprocessing_info.get("sampling_rate_hz"),
+                    "sampling_rate_source": preprocessing_info.get("sampling_rate_source_variable"),
                     "is_synthetic": False,
                 }
         except Exception as exc:
@@ -854,7 +871,51 @@ if feature_frame is not None:
                 st.session_state["saved_report_payload"] = payload
                 st.success("اكتملت التجربة. النتائج التالية محسوبة على مجموعة الاختبار المنفصلة.")
         except Exception as exc:
-            st.error(f"تعذر إعداد/تشغيل التجربة: {exc}")
+            if feature_frame[label_col].astype(str).nunique() < 2:
+                st.warning(
+                    "هذه مجموعة من فئة واحدة فقط: "
+                    + ", ".join(sorted(feature_frame[label_col].astype(str).unique().tolist()))
+                    + ". يمكن تحليل خط الأساس واستخراج الخصائص، لكن لا يمكن تدريب KNN/PNN "
+                    "أو حساب دقة تصنيف من دون فئتين على الأقل."
+                )
+                st.caption(
+                    "أضف لاحقًا تسجيلات لإيماءات/حركات أخرى مع تسميات صحيحة للمقارنة التصنيفية. "
+                    "لا تُحوّل نوافذ الراحة إلى فئات مصطنعة."
+                )
+                descriptive = feature_frame[selected_model_features].describe().T
+                st.subheader("إحصاءات خصائص خط الأساس")
+                st.dataframe(descriptive, use_container_width=True)
+                st.download_button(
+                    "تنزيل إحصاءات خصائص الراحة CSV",
+                    descriptive.to_csv().encode("utf-8-sig"),
+                    "resting_baseline_feature_summary.csv",
+                    "text/csv",
+                    key="download_resting_feature_summary",
+                )
+                recording_key = next(
+                    (
+                        name for name in ("recording_id", "source_file", "trial_id", "repetition", "rerepetition")
+                        if name in feature_frame.columns
+                    ),
+                    None,
+                )
+                if recording_key:
+                    grouped = feature_frame.groupby(recording_key)[selected_model_features].agg(
+                        ["count", "mean", "std", "median"]
+                    )
+                    grouped.columns = [f"{feature}_{stat}" for feature, stat in grouped.columns]
+                    grouped = grouped.reset_index()
+                    st.subheader("مقارنة خط الأساس بين التسجيلات")
+                    st.dataframe(grouped, use_container_width=True)
+                    st.download_button(
+                        "تنزيل ملخص التسجيلات CSV",
+                        grouped.to_csv(index=False).encode("utf-8-sig"),
+                        "resting_baseline_by_recording.csv",
+                        "text/csv",
+                        key="download_resting_recording_summary",
+                    )
+            else:
+                st.error(f"تعذر إعداد/تشغيل التجربة: {exc}")
 
         result = st.session_state.get("saved_experiment")
         if result is not None:
