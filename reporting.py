@@ -264,6 +264,7 @@ def _make_docx(payload: dict, figures: list[dict]) -> bytes:
         f"Sampling rate: {prep.get('sampling_rate_hz', 'Not recorded')} Hz. "
         f"Band-pass: {prep.get('bandpass_hz') or 'not applied'}. "
         f"Notch: {prep.get('notch_hz') or 'not applied'}. "
+        f"Filter order: {prep.get('filter_order') or 'not applicable'}. "
         f"Window length: {prep.get('window_samples', 'Not recorded')} samples; "
         f"overlap: {prep.get('overlap_percent', 'Not recorded')}%."
     )
@@ -271,6 +272,7 @@ def _make_docx(payload: dict, figures: list[dict]) -> bytes:
         f"تردد أخذ العينات: {prep.get('sampling_rate_hz', 'غير مسجل')} هرتز. "
         f"مرشح Band-pass: {prep.get('bandpass_hz') or 'لم يطبق'}. "
         f"مرشح Notch: {prep.get('notch_hz') or 'لم يطبق'}. "
+        f"رتبة المرشح: {prep.get('filter_order') or 'غير مطبقة'}. "
         f"طول النافذة: {prep.get('window_samples', 'غير مسجل')} عينة؛ "
         f"التداخل: {prep.get('overlap_percent', 'غير مسجل')}%."
     )
