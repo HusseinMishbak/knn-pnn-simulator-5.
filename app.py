@@ -1079,8 +1079,8 @@ elif mode == "ملف مضغوط ZIP — مجموعة تسجيلات":
                     explicit_subject = True
                     reference = paired_layouts[0][1]
                     for (filename, variables), (_, layout) in zip(loaded, paired_layouts):
-                        if layout["gesture_codes"] != reference["gesture_codes"] or layout["shape"] != reference["shape"]:
-                            raise ValueError(f"بنية ملف {filename} تختلف عن بقية ملفات MAT داخل الأرشيف.")
+                        if layout["gesture_codes"] != reference["gesture_codes"]:
+                            raise ValueError(f"مجموعة الحركات في ملف {filename} تختلف عن بقية ملفات MAT داخل الأرشيف.")
                         stem = filename.rsplit("/", 1)[-1].rsplit(".", 1)[0]
                         match = re.search(r"(?:^|[_-])(?:p|s|subject|participant)(\d+)(?:[_-]|$)", stem, re.I)
                         if not match:
