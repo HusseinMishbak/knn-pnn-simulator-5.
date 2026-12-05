@@ -1,5 +1,6 @@
 # Locked from the successful Python 3.11.18 CI run on 2026-12-05.
 # Keep Python 3.11 selected in Streamlit Cloud to match .github/workflows/tests.yml.
+# Streamlit Community Cloud replaces pyarrow >=25 due a known segmentation fault; pin its supported line.
 MarkupSafe==3.0.4
 altair==6.3.0
 anyio==4.16.0
@@ -29,7 +30,7 @@ packaging==26.4
 pandas==2.3.3
 pillow==13.0.0
 protobuf==7.36.2
-pyarrow==26.0.1
+pyarrow==24.0.0
 pydeck==0.9.3
 pyparsing==3.3.3
 python-bidi==0.6.12
