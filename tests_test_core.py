@@ -213,6 +213,10 @@ class CoreTests(unittest.TestCase):
             "features": ["ch_01_MAV", "ch_01_RMS"],
             "seed": 17,
             "parameters": {"knn_k": 5, "pnn_sigma": .7, "pnn_prior": "متساوية"},
+            "validation_metrics": {
+                "KNN": {"Accuracy": .79, "Macro-F1": .77, "Balanced accuracy": .79},
+                "PNN": {"Accuracy": .74, "Macro-F1": .73, "Balanced accuracy": .74},
+            },
             "test_metrics": {
                 "KNN": {"Accuracy": .8, "Macro-F1": .78, "Balanced accuracy": .8},
                 "PNN": {"Accuracy": .75, "Macro-F1": .74, "Balanced accuracy": .75},
