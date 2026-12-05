@@ -71,7 +71,7 @@ class CoreTests(unittest.TestCase):
         frame, channels = build_emg_frame(
             variables, "emg", "restimulus", ["repetition"], list(range(16))
         )
-        self.assertEqual(frame.shape, (120, 18))
+        self.assertEqual(frame.shape, (120, 19))
         self.assertEqual(channels[0], "ch_01")
         self.assertEqual(set(frame["restimulus"]), {"1", "2", "3"})
 
