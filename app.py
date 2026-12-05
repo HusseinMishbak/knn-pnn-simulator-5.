@@ -978,6 +978,8 @@ if feature_frame is not None:
                         "مشاركو التدريب": ", ".join(fold["training_subjects"]),
                         "نوافذ التدريب": fold["train_windows"],
                         "نوافذ التحقق": fold["validation_windows"],
+                        "نسبة التحقق الفعلية": f"{fold['validation_fraction']:.1%}",
+                        "طيات التحقق": fold["validation_folds"],
                         "نوافذ الاختبار": fold["test_windows"],
                         "K": fold["parameters"]["knn_k"],
                         "Sigma": fold["parameters"]["pnn_sigma"],
