@@ -267,6 +267,17 @@ if mode in ("NinaPro / MATLAB MAT", "بيانات EMG خاصة / MATLAB MAT"):
         file_token = sha256_bytes(file_bytes)
         try:
             variables = cached_load_mat(file_bytes)
+            frequency_candidates = [
+                name for name, value in variables.items()
+                if name.split(".")[-1].strip("_").lower() in {"frequency", "sampling_frequency", "samplingrate", "sampling_rate", "fs"}
+                and np.asarray(value).size == 1
+            ]
+            if frequency_candidates:
+                frequency_name = frequency_candidates[0]
+                frequency_value = float(np.asarray(variables[frequency_name]).squeeze())
+                if np.isfinite(frequency_value) and frequency_value > 0:
+                    preprocessing_info["sampling_rate_hz"] = frequency_value
+                    preprocessing_info["sampling_rate_source_variable"] = frequency_name
             signal_candidates = []
             for name, value in variables.items():
                 try:
@@ -310,6 +321,15 @@ if mode in ("NinaPro / MATLAB MAT", "بيانات EMG خاصة / MATLAB MAT"):
                         n for n in group_candidates
                         if any(key in n.lower() for key in ["repetition", "rerepetition", "trial", "record", "session", "subject", "participant"])
                     ]
+                    label_leaf = label_name.split(".")[-1].lower()
+                    preferred_repeat = "rerepetition" if "restimulus" in label_leaf else "repetition" if "stimulus" in label_leaf else None
+                    if preferred_repeat:
+                        suggested_groups.sort(
+                            key=lambda n: (
+                                0 if n.split(".")[-1].lower() == preferred_repeat else
+                                1 if "repetition" in n.split(".")[-1].lower() else 2
+                            )
+                        )
                     segment_cols = st.multiselect(
                         "متغيرات حدود المقاطع/التسجيلات",
                         group_candidates,
