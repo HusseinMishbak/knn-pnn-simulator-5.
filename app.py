@@ -2259,7 +2259,7 @@ if feature_frame is not None:
                         archive.writestr("report/sEMG_thesis_report_bilingual.pdf", pdf_report)
                         archive.writestr(
                             "data/feature_windows.csv",
-                            st.session_state["saved_features"].to_csv(index=False).encode("utf-8-sig"),
+                            st.session_state.get("saved_features", feature_frame).to_csv(index=False).encode("utf-8-sig"),
                         )
                         archive.writestr(
                             "results/final_test_predictions.csv",
