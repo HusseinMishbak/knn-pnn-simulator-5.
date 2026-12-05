@@ -703,14 +703,25 @@ if feature_frame is not None:
 
         st.divider()
         st.subheader("7. تجارب KNN وPNN")
-        split_strategy = "تقسيم طبقي للعينات" if not split_groups else "تقسيم مستقل حسب: " + ", ".join(split_groups)
+        person_split_cols = [
+            name for name in split_groups
+            if any(token in str(name).lower() for token in ("subject", "participant", "person"))
+        ]
         if not split_groups:
+            split_strategy = "تقسيم طبقي على مستوى النوافذ"
             st.warning(
-                "لا توجد مجموعة فصل مستقلة مختارة. سيستخدم التطبيق تقسيمًا طبقيًا على مستوى النوافذ، "
-                "وقد لا يكون مناسبًا للنوافذ المتداخلة أو لاختبار التعميم على أشخاص جدد."
+                "لا يوجد معرّف فصل مستقل. سيستخدم التطبيق تقسيمًا طبقيًا على مستوى النوافذ، "
+                "وقد يؤدي ذلك إلى تسرب بين النوافذ المتداخلة أو تسجيلات الشخص نفسه."
+            )
+        elif person_split_cols:
+            split_strategy = "تقسيم مستقل على مستوى الشخص باستخدام: " + person_split_cols[0]
+            st.info(
+                f"سيُستخدم {person_split_cols[0]} لتجميع الشخص كاملًا في قسم واحد. "
+                "وتُستخدم معرّفات التسجيل/التكرار الأخرى لحماية حدود النوافذ فقط."
             )
         else:
-            st.info("ستبقى جميع النوافذ ذات معرّف المجموعة نفسه في قسم واحد فقط.")
+            split_strategy = "تقسيم مستقل حسب المجموعة المركبة: " + ", ".join(split_groups)
+            st.info("ستبقى كل مجموعة مركبة من معرّفات الفصل في قسم واحد فقط.")
         experiment_key = (
             file_token, tuple(selected_model_features), label_col, tuple(split_groups),
             test_size, val_size, seed, tuning_mode, manual_k, manual_sigma, pnn_prior,
