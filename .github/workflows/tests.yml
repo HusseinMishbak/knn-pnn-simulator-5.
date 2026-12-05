@@ -19,9 +19,9 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt
       - name: Check Python syntax
-        run: python -m py_compile app.py core.py advanced_evaluation.py data_sources.py tests_test_core.py tests_test_data_sources.py
+        run: python -m py_compile app.py core.py advanced_evaluation.py data_sources.py tests_test_core.py tests_test_data_sources.py tests_test_data_sources.py
       - name: Run unit tests
-        run: python -m unittest discover -s . -p 'tests_test_core.py' -v
+        run: python -m unittest discover -s . -p 'tests_test_*.py' -v
       - name: Smoke-test Streamlit app startup
         run: |
           python - <<'PY'
