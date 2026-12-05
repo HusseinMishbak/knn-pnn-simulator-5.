@@ -16,6 +16,7 @@ from sklearn.preprocessing import label_binarize
 from core import extract_features, split_data, synthetic_data
 from data_io import aligned_vector_variables, build_emg_frame, load_mat_variables, orient_signal_matrix, sha256_bytes
 from experiments import run_experiment
+from advanced_evaluation import run_cross_subject_evaluation
 from reporting import build_thesis_reports
 from signal_processing import preprocess_emg
 
@@ -26,11 +27,40 @@ st.set_page_config(
 )
 st.markdown("""
 <style>
-html, body, [class*="css"], .stApp { direction: rtl; text-align: right; }
-[data-testid="stSidebar"] * { text-align: right; }
-[data-testid="stMetricValue"] { direction: ltr; text-align: right; }
-code, pre { direction: ltr; text-align: left; }
-.block-container { padding-top: 1.2rem; max-width: 1500px; }
+:root { --lab-ink:#12263A; --lab-muted:#63758A; --lab-primary:#087E8B; --lab-primary-dark:#06636D; --lab-border:#DCE5EC; --lab-surface:#FFFFFF; }
+html, body, [class*="css"], .stApp { direction:rtl; text-align:right; }
+.stApp { background:radial-gradient(circle at 8% 0%,rgba(8,126,139,.08),transparent 28rem),linear-gradient(180deg,#F5F8FB 0%,#FFFFFF 32rem); color:var(--lab-ink); }
+.block-container { padding-top:1.6rem; padding-bottom:3rem; max-width:1540px; }
+[data-testid="stSidebar"] { background:linear-gradient(180deg,#12263A 0%,#19384B 100%); }
+[data-testid="stSidebar"] * { text-align:right; color:#F2F7FA; }
+[data-testid="stSidebar"] [data-testid="stMarkdownContainer"] p,[data-testid="stSidebar"] label { color:#E5EEF4 !important; }
+[data-testid="stSidebar"] hr { border-color:rgba(255,255,255,.16); }
+h1,h2,h3,h4 { color:var(--lab-ink); letter-spacing:-.02em; }
+h1 { font-weight:800 !important; } h2,h3 { font-weight:750 !important; }
+p,li,label { line-height:1.65; }
+[data-testid="stMetric"] { background:var(--lab-surface); border:1px solid var(--lab-border); border-radius:15px; padding:14px 16px; box-shadow:0 5px 18px rgba(18,38,58,.045); }
+[data-testid="stMetricLabel"] { color:var(--lab-muted); font-weight:650; }
+[data-testid="stMetricValue"] { direction:ltr; text-align:right; color:var(--lab-ink); font-weight:800; }
+[data-testid="stMetricDelta"] { direction:ltr; }
+.stButton > button,.stDownloadButton > button { border-radius:11px; min-height:2.65rem; font-weight:700; border:1px solid #C9D8E2; transition:all .15s ease; }
+.stButton > button[kind="primary"] { background:linear-gradient(135deg,var(--lab-primary),var(--lab-primary-dark)); border:0; color:white; box-shadow:0 6px 16px rgba(8,126,139,.18); }
+.stButton > button:hover,.stDownloadButton > button:hover { border-color:var(--lab-primary); transform:translateY(-1px); }
+[data-testid="stDataFrame"],[data-testid="stTable"] { border:1px solid var(--lab-border); border-radius:13px; overflow:hidden; }
+[data-testid="stFileUploader"] { background:#FFFFFF; border:1px dashed #9CB5C4; border-radius:14px; padding:8px; }
+[data-testid="stExpander"] { background:rgba(255,255,255,.82); border:1px solid var(--lab-border); border-radius:13px; margin-bottom:8px; }
+[data-testid="stAlert"] { border-radius:12px; }
+code,pre { direction:ltr; text-align:left; }
+.hero-shell { position:relative; overflow:hidden; margin:.25rem 0 1.4rem; padding:1.7rem 2rem; border-radius:22px; color:#F5FBFF; text-align:right; background:linear-gradient(118deg,#10283D 0%,#15536A 58%,#087E8B 100%); box-shadow:0 16px 38px rgba(18,55,75,.16); }
+.hero-shell:after { content:""; position:absolute; width:250px; height:250px; border-radius:50%; left:-55px; top:-110px; border:1px solid rgba(255,255,255,.16); box-shadow:0 0 0 28px rgba(255,255,255,.035),0 0 0 58px rgba(255,255,255,.025); }
+.hero-eyebrow { font-size:.73rem; font-weight:800; letter-spacing:.13em; color:#A9E3E4; }
+.hero-title { font-size:clamp(1.65rem,3.2vw,2.55rem); line-height:1.25; font-weight:850; margin:.55rem 0; }
+.hero-title span { color:#8AE0DB; direction:ltr; display:inline-block; }
+.hero-copy { color:#DDEBF1; max-width:880px; line-height:1.8; font-size:.98rem; }
+.hero-tags { display:flex; gap:.5rem; flex-wrap:wrap; margin-top:1rem; }
+.hero-tags span { border:1px solid rgba(255,255,255,.22); background:rgba(255,255,255,.09); color:#F5FBFF; border-radius:99px; padding:.3rem .7rem; font-size:.78rem; }
+.section-kicker { color:var(--lab-primary); font-size:.76rem; font-weight:850; letter-spacing:.08em; margin:1.2rem 0 .25rem; text-transform:uppercase; }
+[data-testid="stCaptionContainer"] { color:var(--lab-muted); }
+@media(max-width:700px) { .block-container{padding-top:.8rem;} .hero-shell{padding:1.25rem 1.15rem;border-radius:17px;} [data-testid="stMetric"]{padding:10px 11px;} }
 </style>
 """, unsafe_allow_html=True)
 
@@ -219,15 +249,26 @@ def make_report_payload(dataset, preprocessing, split_counts, split_strategy,
     }
 
 
-st.title("🧪 مختبر التحليل العلمي لإشارات sEMG")
-st.write(
-    "منصة بحثية لتجهيز بيانات NinaPro أو بيانات EMG الخاصة، واستخراج الخصائص، "
-    "وتقييم KNN وPNN، وإنشاء رسوم وتقارير مشروع التخرج بالعربية والإنجليزية."
-)
-st.info(
-    "مبدأ النزاهة العلمية: لا تُعرض نتائج أو أعداد أو مراجع غير محسوبة من البيانات المرفوعة. "
-    "البيانات الاصطناعية مخصصة لفحص البرنامج فقط، ويُشار إليها بوضوح في أي تقرير."
-)
+st.markdown("""
+<section class="hero-shell">
+  <div class="hero-eyebrow">RESEARCH WORKSPACE · SIGNAL PROCESSING · MACHINE LEARNING</div>
+  <div class="hero-title">مختبر التحليل العلمي لإشارات <span>sEMG</span></div>
+  <div class="hero-copy">
+    بيئة بحثية متكاملة لفحص إشارات العضلات السطحية، واستخراج الخصائص،
+    ومقارنة KNN وPNN، وتوثيق التجارب وإنتاج تقارير قابلة لإعادة التنفيذ.
+  </div>
+  <div class="hero-tags">
+    <span>Signal Quality</span><span>Feature Engineering</span>
+    <span>KNN · PNN</span><span>Cross-Subject Validation</span><span>Research Reports</span>
+  </div>
+</section>
+""", unsafe_allow_html=True)
+with st.expander("مبادئ النزاهة العلمية وحدود المنصة", expanded=False):
+    st.info(
+        "لا تُعرض نتائج أو أعداد أو مراجع غير محسوبة من البيانات المرفوعة. "
+        "البيانات الاصطناعية مخصصة لفحص البرنامج فقط، ويُشار إليها بوضوح في أي تقرير. "
+        "التطبيق أداة بحثية وليس أداة تشخيص أو قرار طبي."
+    )
 
 with st.sidebar:
     st.header("1. مصدر البيانات")
@@ -576,8 +617,9 @@ elif mode == "بيانات اصطناعية للتجربة البرمجية فق
     preprocessing_info["features_source"] = "synthetic; not measured sEMG"
 
 if file_token and st.session_state.get("dataset_token") != file_token:
-    for key in ("saved_features", "saved_experiment", "saved_figures", "saved_report_payload",
-                "experiment_token", "processed_raw", "processing_token", "preprocessing_meta"):
+    for key in ("saved_features", "saved_experiment", "saved_cross_subject_experiment",
+                "saved_figures", "saved_report_payload", "experiment_token", "cross_experiment_token",
+                "processed_raw", "processing_token", "preprocessing_meta"):
         st.session_state.pop(key, None)
     st.session_state["dataset_token"] = file_token
 
@@ -621,7 +663,8 @@ if raw_frame is not None:
                                    tuple(channels), tuple(segment_cols), tuple(metadata_cols),
                                    apply_bandpass, filter_rate, low_cut, high_cut, notch_choice, filter_order)
         if st.session_state.get("processing_config_token") != processing_config_token:
-            for key in ("processed_raw", "saved_features", "saved_experiment", "saved_figures",
+            for key in ("processed_raw", "saved_features", "saved_experiment",
+                        "saved_cross_subject_experiment", "saved_figures",
                         "saved_report_payload", "preprocessing_meta", "processing_token",
                         "extraction_config_token"):
                 st.session_state.pop(key, None)
@@ -689,7 +732,8 @@ if raw_frame is not None:
             processing_config_token, int(window), int(overlap), tuple(selected_features), float(zc_threshold)
         )
         if st.session_state.get("extraction_config_token") != extraction_config_token:
-            for key in ("saved_features", "saved_experiment", "saved_figures", "saved_report_payload"):
+            for key in ("saved_features", "saved_experiment", "saved_cross_subject_experiment",
+                        "saved_figures", "saved_report_payload"):
                 st.session_state.pop(key, None)
             st.session_state["extraction_config_token"] = extraction_config_token
         processing_required = apply_bandpass or notch_choice != "بدون"
@@ -767,6 +811,54 @@ if feature_frame is not None:
             default=[c for c in remaining_group_options if c in split_groups],
             help="لا تختر عمودًا مشتقًا من الفئة على أنه معرف مستقل.",
         )
+
+        subject_options_detected = [
+            c for c in feature_frame.columns
+            if any(token in str(c).lower() for token in ("subject", "subj", "participant", "person"))
+        ]
+        recording_options_detected = [
+            c for c in feature_frame.columns
+            if any(token in str(c).lower() for token in ("recording", "record", "source_file", "trial", "repetition", "rerepetition", "session"))
+        ]
+        distinct_subjects = int(feature_frame[subject_options_detected[0]].nunique()) if subject_options_detected else 0
+        distinct_recordings = int(feature_frame[recording_options_detected[0]].nunique()) if recording_options_detected else 0
+        st.markdown('<div class="section-kicker">DATASET OVERVIEW · نظرة عامة على البيانات</div>', unsafe_allow_html=True)
+        overview = st.columns(4)
+        overview[0].metric("نوافذ التحليل", f"{len(feature_frame):,}")
+        overview[1].metric("فئات الإيماءات", f"{feature_frame[label_col].nunique():,}")
+        overview[2].metric("المشاركون", f"{distinct_subjects:,}" if subject_options_detected else "غير محدد")
+        overview[3].metric("التسجيلات", f"{distinct_recordings:,}" if recording_options_detected else "غير محدد")
+
+        with st.expander("توزيع الفئات وجودة مجموعة الخصائص", expanded=bool(subject_options_detected)):
+            if subject_options_detected:
+                profile_subject_col = subject_options_detected[0]
+                subject_class_table = pd.crosstab(
+                    feature_frame[profile_subject_col].astype(str),
+                    feature_frame[label_col].astype(str),
+                )
+                st.markdown("**عدد نوافذ الخصائص لكل شخص وفئة**")
+                st.dataframe(subject_class_table, use_container_width=True)
+                missing_subject_classes = [
+                    f"{subject}: {gesture}"
+                    for subject, row in subject_class_table.iterrows()
+                    for gesture in subject_class_table.columns
+                    if int(row[gesture]) == 0
+                ]
+                if missing_subject_classes:
+                    st.warning(
+                        "بعض المشاركين لا يملكون جميع الفئات: "
+                        + "، ".join(missing_subject_classes[:12])
+                        + ". لن يكون تقييم Leave-One-Subject-Out متاحًا قبل استكمال هذه الفئات."
+                    )
+            numeric_for_qc = [
+                c for c in feature_frame.select_dtypes(include=np.number).columns
+                if c not in ("window_start", "window_end")
+            ]
+            q1, q2, q3 = st.columns(3)
+            q1.metric("قيم مفقودة في الخصائص", f"{int(feature_frame[numeric_for_qc].isna().sum().sum()):,}" if numeric_for_qc else "—")
+            q2.metric("صفوف مكررة بالكامل", f"{int(feature_frame.duplicated().sum()):,}")
+            q3.metric("خصائص رقمية", f"{len(numeric_for_qc):,}")
+            st.caption("يُفحص التكرار على مستوى صف الخصائص الكامل؛ لا يُحذف أي صف تلقائيًا حتى لا تتغير البيانات دون مراجعة.")
         st.subheader("6. معاينة جدول الخصائص")
         st.dataframe(feature_frame.head(12), use_container_width=True)
         c1, c2, c3 = st.columns(3)
@@ -803,231 +895,346 @@ if feature_frame is not None:
                 plt.close(fig)
 
         st.divider()
-        st.subheader("7. تجارب KNN وPNN")
-        person_split_cols = [
-            name for name in split_groups
-            if any(token in str(name).lower() for token in ("subject", "subj", "participant", "person"))
-        ]
-        if not split_groups:
-            split_strategy = "تقسيم طبقي على مستوى النوافذ"
-            st.warning(
-                "لا يوجد معرّف فصل مستقل. سيستخدم التطبيق تقسيمًا طبقيًا على مستوى النوافذ، "
-                "وقد يؤدي ذلك إلى تسرب بين النوافذ المتداخلة أو تسجيلات الشخص نفسه."
-            )
-        elif person_split_cols:
-            split_strategy = "تقسيم مستقل على مستوى الشخص باستخدام: " + person_split_cols[0]
-            st.info(
-                f"سيُستخدم {person_split_cols[0]} لتجميع الشخص كاملًا في قسم واحد. "
-                "وتُستخدم معرّفات التسجيل/التكرار الأخرى لحماية حدود النوافذ فقط."
-            )
-        else:
-            split_strategy = "تقسيم مستقل حسب المجموعة المركبة: " + ", ".join(split_groups)
-            st.info("ستبقى كل مجموعة مركبة من معرّفات الفصل في قسم واحد فقط.")
-        experiment_key = (
-            file_token, tuple(selected_model_features), label_col, tuple(split_groups),
-            test_size, val_size, seed, tuning_mode, manual_k, manual_sigma, pnn_prior,
+        st.markdown('<div class="section-kicker">EXPERIMENT DESIGN · تصميم التقييم</div>', unsafe_allow_html=True)
+        evaluation_mode = st.radio(
+            "بروتوكول التقييم",
+            ["تقسيم قياسي Train / Validation / Test", "تقييم مستقل بين الأشخاص (LOSO)"],
+            horizontal=True,
+            key="evaluation_mode",
         )
-        if st.session_state.get("experiment_token") != experiment_key:
-            st.session_state.pop("saved_experiment", None)
-            st.session_state.pop("saved_figures", None)
-            st.session_state.pop("saved_report_payload", None)
-            st.session_state["experiment_token"] = experiment_key
-        try:
-            train_df, val_df, test_df = split_data(
-                feature_frame, selected_model_features, label_col, split_groups,
-                float(test_size), float(val_size), int(seed),
-            )
-            counts = {
-                "train": len(train_df),
-                "validation": len(val_df),
-                "test": len(test_df),
-            }
+        if evaluation_mode == "تقييم مستقل بين الأشخاص (LOSO)":
+            st.subheader("7. التقييم المستقل بين الأشخاص")
             st.write(
-                f"Training: **{len(train_df):,}** · Validation: **{len(val_df):,}** · "
-                f"Test: **{len(test_df):,}**"
+                "يحجز التطبيق مشاركًا كاملًا للاختبار في كل طية، ويضبط K وσ على تسجيلات مستقلة "
+                "من بقية المشاركين. لا يدخل الشخص المختبَر في التدريب أو التطبيع أو اختيار المعلمات."
             )
-            st.caption("يُختار K وσ من Validation فقط، ثم يُقيّم الإعداد المختار على Test مرة واحدة.")
-            if st.button("تنفيذ التجربة وتقييم الاختبار النهائي", type="primary"):
-                result = run_experiment(
-                    train_df, val_df, test_df, selected_model_features, label_col,
-                    manual_k, manual_sigma, pnn_prior,
-                    tuning_mode == "بحث تلقائي باستخدام Validation",
-                    seed,
+            cross_subject_col = st.selectbox(
+                "معرّف المشارك", subject_options_detected, key="cross_subject_col",
+                disabled=not subject_options_detected,
+            ) if subject_options_detected else None
+            preferred_recordings = [c for c in recording_options_detected if c != cross_subject_col]
+            recording_select_options = [
+                c for c in feature_frame.columns
+                if c not in [label_col, *selected_model_features, cross_subject_col]
+            ]
+            cross_recording_cols = st.multiselect(
+                "معرّف/معرّفات التسجيل المستقل",
+                recording_select_options,
+                default=[c for c in preferred_recordings[:1] if c in recording_select_options],
+                key="cross_recording_cols",
+                help="يلزم معرّف تسجيل حتى تبقى النوافذ المتداخلة من التسجيل نفسه في قسم واحد عند ضبط المعلمات.",
+            )
+            st.info(
+                "عند وجود مشاركين اثنين فقط، ينفذ التطبيق اتجاهين: التدريب على الأول والاختبار على الثاني، "
+                "ثم يعكس الاتجاه. تعامل مع المتوسط بوصفه وصفًا أوليًا لا تقديرًا عامًا للتعميم."
+            )
+            cross_key = (
+                file_token, tuple(selected_model_features), label_col, cross_subject_col,
+                tuple(cross_recording_cols), float(val_size), int(seed),
+                tuning_mode, manual_k, manual_sigma, pnn_prior,
+            )
+            if st.session_state.get("cross_experiment_token") != cross_key:
+                st.session_state.pop("saved_cross_subject_experiment", None)
+                st.session_state["cross_experiment_token"] = cross_key
+            can_run_cross = bool(cross_subject_col and cross_recording_cols and distinct_subjects >= 2)
+            if not subject_options_detected:
+                st.warning("لم يتم العثور على عمود مشارك. أضف subject_id أو participant_id إلى مجموعة البيانات.")
+            elif not cross_recording_cols:
+                st.warning("حدد عمود تسجيل مستقلًا واحدًا على الأقل قبل تشغيل التقييم بين الأشخاص.")
+            elif distinct_subjects < 2:
+                st.warning("يلزم وجود مشاركين اثنين على الأقل.")
+            if st.button("تشغيل تقييم Leave-One-Subject-Out", type="primary", disabled=not can_run_cross):
+                try:
+                    cross_result = run_cross_subject_evaluation(
+                        feature_frame, selected_model_features, label_col,
+                        cross_subject_col, cross_recording_cols,
+                        validation_size=float(val_size), knn_k=int(manual_k),
+                        pnn_sigma=float(manual_sigma), pnn_prior=pnn_prior,
+                        auto_tune=(tuning_mode == "بحث تلقائي باستخدام Validation"),
+                        seed=int(seed),
+                    )
+                    st.session_state["saved_cross_subject_experiment"] = cross_result
+                    st.success(
+                        f"اكتمل التقييم في {len(cross_result['folds'])} طية مستقلة، "
+                        "مع حجز كل مشارك للاختبار مرة واحدة."
+                    )
+                except Exception as exc:
+                    st.error(f"تعذر تنفيذ التقييم بين الأشخاص: {exc}")
+
+            cross_result = st.session_state.get("saved_cross_subject_experiment")
+            if cross_result is not None:
+                st.markdown("#### متوسط الأداء عبر المشاركين المختبَرين")
+                st.dataframe(cross_result["aggregate_metrics"], use_container_width=True)
+                st.markdown("#### أداء كل اتجاه/مشارك")
+                st.dataframe(
+                    cross_result["subject_metrics"].pivot_table(
+                        index=["held_out_subject", "model"], columns="metric", values="score"
+                    ).reset_index(),
+                    use_container_width=True,
                 )
-                figures = build_figures(
-                    st.session_state.get("processed_raw", raw_frame),
-                    feature_frame, label_col, selected_model_features, result,
-                    channels, preprocessing_info.get("sampling_rate_hz") or 0.0,
+                fold_table = pd.DataFrame([
+                    {
+                        "المشارك المختبَر": fold["held_out_subject"],
+                        "مشاركو التدريب": ", ".join(fold["training_subjects"]),
+                        "نوافذ التدريب": fold["train_windows"],
+                        "نوافذ التحقق": fold["validation_windows"],
+                        "نوافذ الاختبار": fold["test_windows"],
+                        "K": fold["parameters"]["knn_k"],
+                        "Sigma": fold["parameters"]["pnn_sigma"],
+                    }
+                    for fold in cross_result["folds"]
+                ])
+                with st.expander("تفاصيل الطيات ومعلمات النماذج"):
+                    st.dataframe(fold_table, use_container_width=True)
+                    st.dataframe(cross_result["tuning"], use_container_width=True)
+                st.download_button(
+                    "تنزيل تنبؤات التقييم بين الأشخاص CSV",
+                    cross_result["predictions"].to_csv(index=False).encode("utf-8-sig"),
+                    "cross_subject_predictions.csv", "text/csv",
+                    key="download_cross_subject_predictions",
                 )
-                dataset_report = dict(dataset_info)
-                dataset_report["feature_rows"] = int(len(feature_frame))
-                dataset_report["classes"] = sorted(feature_frame[label_col].astype(str).unique().tolist())
-                payload = make_report_payload(
-                    dataset_report, preprocessing_info, counts,
-                    split_strategy, selected_model_features, seed, result,
+                st.download_button(
+                    "تنزيل نتائج المقارنة بين المشاركين CSV",
+                    cross_result["subject_metrics"].to_csv(index=False).encode("utf-8-sig"),
+                    "cross_subject_metrics.csv", "text/csv",
+                    key="download_cross_subject_metrics",
                 )
-                st.session_state["saved_experiment"] = result
-                st.session_state["saved_figures"] = figures
-                st.session_state["saved_report_payload"] = payload
-                st.success("اكتملت التجربة. النتائج التالية محسوبة على مجموعة الاختبار المنفصلة.")
-        except Exception as exc:
-            if feature_frame[label_col].astype(str).nunique() < 2:
+                st.download_button(
+                    "تنزيل سجل ضبط المعلمات CSV",
+                    cross_result["tuning"].to_csv(index=False).encode("utf-8-sig"),
+                    "cross_subject_validation_tuning.csv", "text/csv",
+                    key="download_cross_subject_tuning",
+                )
                 st.warning(
-                    "هذه مجموعة من فئة واحدة فقط: "
-                    + ", ".join(sorted(feature_frame[label_col].astype(str).unique().tolist()))
-                    + ". يمكن تحليل خط الأساس واستخراج الخصائص، لكن لا يمكن تدريب KNN/PNN "
-                    "أو حساب دقة تصنيف من دون فئتين على الأقل."
+                    "قيد علمي: عدد المشاركين الحالي محدود. لا تُفسّر نتائج شخصين على أنها دليل "
+                    "على التعميم السكاني، ولا تستنتج دلالة إحصائية من متوسط هذه الطيات."
                 )
-                st.caption(
-                    "أضف لاحقًا تسجيلات لإيماءات/حركات أخرى مع تسميات صحيحة للمقارنة التصنيفية. "
-                    "لا تُحوّل نوافذ الراحة إلى فئات مصطنعة."
+        else:
+            st.subheader("7. تجارب KNN وPNN")
+            person_split_cols = [
+                name for name in split_groups
+                if any(token in str(name).lower() for token in ("subject", "subj", "participant", "person"))
+            ]
+            if not split_groups:
+                split_strategy = "تقسيم طبقي على مستوى النوافذ"
+                st.warning(
+                    "لا يوجد معرّف فصل مستقل. سيستخدم التطبيق تقسيمًا طبقيًا على مستوى النوافذ، "
+                    "وقد يؤدي ذلك إلى تسرب بين النوافذ المتداخلة أو تسجيلات الشخص نفسه."
                 )
-                descriptive = feature_frame[selected_model_features].describe().T
-                st.subheader("إحصاءات خصائص خط الأساس")
-                st.dataframe(descriptive, use_container_width=True)
-                st.download_button(
-                    "تنزيل إحصاءات خصائص الراحة CSV",
-                    descriptive.to_csv().encode("utf-8-sig"),
-                    "resting_baseline_feature_summary.csv",
-                    "text/csv",
-                    key="download_resting_feature_summary",
-                )
-                recording_key = next(
-                    (
-                        name for name in ("recording_id", "source_file", "trial_id", "repetition", "rerepetition")
-                        if name in feature_frame.columns
-                    ),
-                    None,
-                )
-                if recording_key:
-                    grouped = feature_frame.groupby(recording_key)[selected_model_features].agg(
-                        ["count", "mean", "std", "median"]
-                    )
-                    grouped.columns = [f"{feature}_{stat}" for feature, stat in grouped.columns]
-                    grouped = grouped.reset_index()
-                    st.subheader("مقارنة خط الأساس بين التسجيلات")
-                    st.dataframe(grouped, use_container_width=True)
-                    st.download_button(
-                        "تنزيل ملخص التسجيلات CSV",
-                        grouped.to_csv(index=False).encode("utf-8-sig"),
-                        "resting_baseline_by_recording.csv",
-                        "text/csv",
-                        key="download_resting_recording_summary",
-                    )
-            else:
-                st.error(f"تعذر إعداد/تشغيل التجربة: {exc}")
-
-        result = st.session_state.get("saved_experiment")
-        if result is not None:
-            st.subheader("نتائج الاختبار النهائي")
-            st.dataframe(
-                pd.DataFrame([
-                    {"Model": m, **result["test_metrics"][m]}
-                    for m in ("KNN", "PNN")
-                ]),
-                use_container_width=True,
-            )
-            m1, m2, m3, m4 = st.columns(4)
-            m1.metric("KNN Accuracy", f"{result['test_metrics']['KNN']['Accuracy']:.2%}")
-            m2.metric("PNN Accuracy", f"{result['test_metrics']['PNN']['Accuracy']:.2%}")
-            m3.metric("KNN Macro-F1", f"{result['test_metrics']['KNN']['Macro-F1']:.2%}")
-            m4.metric("PNN Macro-F1", f"{result['test_metrics']['PNN']['Macro-F1']:.2%}")
-            st.write(
-                f"المعلمات المعتمدة بعد Validation: K={result['parameters']['knn_k']}، "
-                f"σ={result['parameters']['pnn_sigma']}، prior={result['parameters']['pnn_prior']}."
-            )
-            with st.expander("سجل ضبط المعلمات — Validation"):
-                st.dataframe(result["tuning"], use_container_width=True)
-            with st.expander("المقاييس التفصيلية حسب الحركة"):
-                for model_name, table in result["per_class"].items():
-                    st.markdown(f"**{model_name}**")
-                    st.dataframe(pd.DataFrame(table).T, use_container_width=True)
-            st.subheader("الرسوم العلمية")
-            figures = st.session_state.get("saved_figures", [])
-            for start in range(0, len(figures), 2):
-                cols = st.columns(2)
-                for col, figure in zip(cols, figures[start:start+2]):
-                    with col:
-                        st.image(figure["png"], caption=figure["caption_en"], use_container_width=True)
-                        st.caption(figure["caption_ar"])
-            st.download_button(
-                "تنزيل تنبؤات الاختبار CSV",
-                result["predictions"].to_csv(index=False).encode("utf-8-sig"),
-                "final_test_predictions.csv",
-                "text/csv",
-            )
-            st.download_button(
-                "تنزيل نتائج ضبط المعلمات CSV",
-                result["tuning"].to_csv(index=False).encode("utf-8-sig"),
-                "validation_tuning.csv",
-                "text/csv",
-            )
-            if dataset_info.get("is_synthetic"):
-                st.error(
-                    "هذه تجربة ببيانات اصطناعية. لا تستخدم مقاييسها أو رسومها كدليل تجريبي في مشروع التخرج."
+            elif person_split_cols:
+                split_strategy = "تقسيم مستقل على مستوى الشخص باستخدام: " + person_split_cols[0]
+                st.info(
+                    f"سيُستخدم {person_split_cols[0]} لتجميع الشخص كاملًا في قسم واحد. "
+                    "وتُستخدم معرّفات التسجيل/التكرار الأخرى لحماية حدود النوافذ فقط."
                 )
             else:
-                st.success(
-                    "النتائج مرتبطة بملف البيانات وبصمته وإعدادات التجربة المسجلة. "
-                    "تحقق من بروتوكول التقسيم ومصدر البيانات قبل اعتمادها أكاديميًا."
-                )
-
-            st.divider()
-            st.subheader("8. توليد تقرير مشروع التخرج")
-            st.write(
-                "ينشئ التطبيق فصلًا للبيانات والمعالجة وتصميم التجربة والنتائج والمناقشة وقابلية إعادة التجربة. "
-                "لا يخترع مراجع أو نتائج أو قيم دلالة إحصائية."
+                split_strategy = "تقسيم مستقل حسب المجموعة المركبة: " + ", ".join(split_groups)
+                st.info("ستبقى كل مجموعة مركبة من معرّفات الفصل في قسم واحد فقط.")
+            experiment_key = (
+                file_token, tuple(selected_model_features), label_col, tuple(split_groups),
+                test_size, val_size, seed, tuning_mode, manual_k, manual_sigma, pnn_prior,
             )
-            payload = st.session_state.get("saved_report_payload")
+            if st.session_state.get("experiment_token") != experiment_key:
+                st.session_state.pop("saved_experiment", None)
+                st.session_state.pop("saved_figures", None)
+                st.session_state.pop("saved_report_payload", None)
+                st.session_state["experiment_token"] = experiment_key
             try:
-                docx_report, pdf_report = build_thesis_reports(payload, figures)
-                d1, d2 = st.columns(2)
-                with d1:
-                    st.download_button(
-                        "تنزيل تقرير Word ثنائي اللغة",
-                        docx_report,
-                        "sEMG_thesis_report_bilingual.docx",
-                        "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-                        use_container_width=True,
-                    )
-                with d2:
-                    st.download_button(
-                        "تنزيل تقرير PDF ثنائي اللغة",
-                        pdf_report,
-                        "sEMG_thesis_report_bilingual.pdf",
-                        "application/pdf",
-                        use_container_width=True,
-                    )
-                json_summary = {
-                    "dataset": payload["dataset"],
-                    "preprocessing": payload["preprocessing"],
-                    "split": payload["split"],
-                    "features": payload["features"],
-                    "parameters": payload["parameters"],
-                    "validation_metrics": payload["validation_metrics"],
-                    "test_metrics": payload["test_metrics"],
-                    "per_class": payload["per_class"],
-                    "seed": payload["seed"],
-                    "generated_at": payload["generated_at"],
+                train_df, val_df, test_df = split_data(
+                    feature_frame, selected_model_features, label_col, split_groups,
+                    float(test_size), float(val_size), int(seed),
+                )
+                counts = {
+                    "train": len(train_df),
+                    "validation": len(val_df),
+                    "test": len(test_df),
                 }
-                st.download_button(
-                    "تنزيل سجل التجربة JSON لإعادة الإنتاج",
-                    json.dumps(json_summary, ensure_ascii=False, indent=2).encode("utf-8"),
-                    "experiment_provenance.json",
-                    "application/json",
+                st.write(
+                    f"Training: **{len(train_df):,}** · Validation: **{len(val_df):,}** · "
+                    f"Test: **{len(test_df):,}**"
                 )
-                figure_zip = io.BytesIO()
-                with zipfile.ZipFile(figure_zip, "w", zipfile.ZIP_DEFLATED) as archive:
-                    for figure in figures:
-                        archive.writestr(f"{figure['name']}.png", figure["png"])
-                st.download_button(
-                    "تنزيل جميع الرسوم PNG بدقة 300 DPI",
-                    figure_zip.getvalue(),
-                    "semg_scientific_figures.zip",
-                    "application/zip",
-                )
+                st.caption("يُختار K وσ من Validation فقط، ثم يُقيّم الإعداد المختار على Test مرة واحدة.")
+                if st.button("تنفيذ التجربة وتقييم الاختبار النهائي", type="primary"):
+                    result = run_experiment(
+                        train_df, val_df, test_df, selected_model_features, label_col,
+                        manual_k, manual_sigma, pnn_prior,
+                        tuning_mode == "بحث تلقائي باستخدام Validation",
+                        seed,
+                    )
+                    figures = build_figures(
+                        st.session_state.get("processed_raw", raw_frame),
+                        feature_frame, label_col, selected_model_features, result,
+                        channels, preprocessing_info.get("sampling_rate_hz") or 0.0,
+                    )
+                    dataset_report = dict(dataset_info)
+                    dataset_report["feature_rows"] = int(len(feature_frame))
+                    dataset_report["classes"] = sorted(feature_frame[label_col].astype(str).unique().tolist())
+                    payload = make_report_payload(
+                        dataset_report, preprocessing_info, counts,
+                        split_strategy, selected_model_features, seed, result,
+                    )
+                    st.session_state["saved_experiment"] = result
+                    st.session_state["saved_figures"] = figures
+                    st.session_state["saved_report_payload"] = payload
+                    st.success("اكتملت التجربة. النتائج التالية محسوبة على مجموعة الاختبار المنفصلة.")
             except Exception as exc:
-                st.error(f"تعذر إنشاء ملفات التقرير: {exc}")
+                if feature_frame[label_col].astype(str).nunique() < 2:
+                    st.warning(
+                        "هذه مجموعة من فئة واحدة فقط: "
+                        + ", ".join(sorted(feature_frame[label_col].astype(str).unique().tolist()))
+                        + ". يمكن تحليل خط الأساس واستخراج الخصائص، لكن لا يمكن تدريب KNN/PNN "
+                        "أو حساب دقة تصنيف من دون فئتين على الأقل."
+                    )
+                    st.caption(
+                        "أضف لاحقًا تسجيلات لإيماءات/حركات أخرى مع تسميات صحيحة للمقارنة التصنيفية. "
+                        "لا تُحوّل نوافذ الراحة إلى فئات مصطنعة."
+                    )
+                    descriptive = feature_frame[selected_model_features].describe().T
+                    st.subheader("إحصاءات خصائص خط الأساس")
+                    st.dataframe(descriptive, use_container_width=True)
+                    st.download_button(
+                        "تنزيل إحصاءات خصائص الراحة CSV",
+                        descriptive.to_csv().encode("utf-8-sig"),
+                        "resting_baseline_feature_summary.csv",
+                        "text/csv",
+                        key="download_resting_feature_summary",
+                    )
+                    recording_key = next(
+                        (
+                            name for name in ("recording_id", "source_file", "trial_id", "repetition", "rerepetition")
+                            if name in feature_frame.columns
+                        ),
+                        None,
+                    )
+                    if recording_key:
+                        grouped = feature_frame.groupby(recording_key)[selected_model_features].agg(
+                            ["count", "mean", "std", "median"]
+                        )
+                        grouped.columns = [f"{feature}_{stat}" for feature, stat in grouped.columns]
+                        grouped = grouped.reset_index()
+                        st.subheader("مقارنة خط الأساس بين التسجيلات")
+                        st.dataframe(grouped, use_container_width=True)
+                        st.download_button(
+                            "تنزيل ملخص التسجيلات CSV",
+                            grouped.to_csv(index=False).encode("utf-8-sig"),
+                            "resting_baseline_by_recording.csv",
+                            "text/csv",
+                            key="download_resting_recording_summary",
+                        )
+                else:
+                    st.error(f"تعذر إعداد/تشغيل التجربة: {exc}")
+
+            result = st.session_state.get("saved_experiment")
+            if result is not None:
+                st.subheader("نتائج الاختبار النهائي")
+                st.dataframe(
+                    pd.DataFrame([
+                        {"Model": m, **result["test_metrics"][m]}
+                        for m in ("KNN", "PNN")
+                    ]),
+                    use_container_width=True,
+                )
+                m1, m2, m3, m4 = st.columns(4)
+                m1.metric("KNN Accuracy", f"{result['test_metrics']['KNN']['Accuracy']:.2%}")
+                m2.metric("PNN Accuracy", f"{result['test_metrics']['PNN']['Accuracy']:.2%}")
+                m3.metric("KNN Macro-F1", f"{result['test_metrics']['KNN']['Macro-F1']:.2%}")
+                m4.metric("PNN Macro-F1", f"{result['test_metrics']['PNN']['Macro-F1']:.2%}")
+                st.write(
+                    f"المعلمات المعتمدة بعد Validation: K={result['parameters']['knn_k']}، "
+                    f"σ={result['parameters']['pnn_sigma']}، prior={result['parameters']['pnn_prior']}."
+                )
+                with st.expander("سجل ضبط المعلمات — Validation"):
+                    st.dataframe(result["tuning"], use_container_width=True)
+                with st.expander("المقاييس التفصيلية حسب الحركة"):
+                    for model_name, table in result["per_class"].items():
+                        st.markdown(f"**{model_name}**")
+                        st.dataframe(pd.DataFrame(table).T, use_container_width=True)
+                st.subheader("الرسوم العلمية")
+                figures = st.session_state.get("saved_figures", [])
+                for start in range(0, len(figures), 2):
+                    cols = st.columns(2)
+                    for col, figure in zip(cols, figures[start:start+2]):
+                        with col:
+                            st.image(figure["png"], caption=figure["caption_en"], use_container_width=True)
+                            st.caption(figure["caption_ar"])
+                st.download_button(
+                    "تنزيل تنبؤات الاختبار CSV",
+                    result["predictions"].to_csv(index=False).encode("utf-8-sig"),
+                    "final_test_predictions.csv",
+                    "text/csv",
+                )
+                st.download_button(
+                    "تنزيل نتائج ضبط المعلمات CSV",
+                    result["tuning"].to_csv(index=False).encode("utf-8-sig"),
+                    "validation_tuning.csv",
+                    "text/csv",
+                )
+                if dataset_info.get("is_synthetic"):
+                    st.error(
+                        "هذه تجربة ببيانات اصطناعية. لا تستخدم مقاييسها أو رسومها كدليل تجريبي في مشروع التخرج."
+                    )
+                else:
+                    st.success(
+                        "النتائج مرتبطة بملف البيانات وبصمته وإعدادات التجربة المسجلة. "
+                        "تحقق من بروتوكول التقسيم ومصدر البيانات قبل اعتمادها أكاديميًا."
+                    )
+
+                st.divider()
+                st.subheader("8. توليد تقرير مشروع التخرج")
+                st.write(
+                    "ينشئ التطبيق فصلًا للبيانات والمعالجة وتصميم التجربة والنتائج والمناقشة وقابلية إعادة التجربة. "
+                    "لا يخترع مراجع أو نتائج أو قيم دلالة إحصائية."
+                )
+                payload = st.session_state.get("saved_report_payload")
+                try:
+                    docx_report, pdf_report = build_thesis_reports(payload, figures)
+                    d1, d2 = st.columns(2)
+                    with d1:
+                        st.download_button(
+                            "تنزيل تقرير Word ثنائي اللغة",
+                            docx_report,
+                            "sEMG_thesis_report_bilingual.docx",
+                            "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                            use_container_width=True,
+                        )
+                    with d2:
+                        st.download_button(
+                            "تنزيل تقرير PDF ثنائي اللغة",
+                            pdf_report,
+                            "sEMG_thesis_report_bilingual.pdf",
+                            "application/pdf",
+                            use_container_width=True,
+                        )
+                    json_summary = {
+                        "dataset": payload["dataset"],
+                        "preprocessing": payload["preprocessing"],
+                        "split": payload["split"],
+                        "features": payload["features"],
+                        "parameters": payload["parameters"],
+                        "validation_metrics": payload["validation_metrics"],
+                        "test_metrics": payload["test_metrics"],
+                        "per_class": payload["per_class"],
+                        "seed": payload["seed"],
+                        "generated_at": payload["generated_at"],
+                    }
+                    st.download_button(
+                        "تنزيل سجل التجربة JSON لإعادة الإنتاج",
+                        json.dumps(json_summary, ensure_ascii=False, indent=2).encode("utf-8"),
+                        "experiment_provenance.json",
+                        "application/json",
+                    )
+                    figure_zip = io.BytesIO()
+                    with zipfile.ZipFile(figure_zip, "w", zipfile.ZIP_DEFLATED) as archive:
+                        for figure in figures:
+                            archive.writestr(f"{figure['name']}.png", figure["png"])
+                    st.download_button(
+                        "تنزيل جميع الرسوم PNG بدقة 300 DPI",
+                        figure_zip.getvalue(),
+                        "semg_scientific_figures.zip",
+                        "application/zip",
+                    )
+                except Exception as exc:
+                    st.error(f"تعذر إنشاء ملفات التقرير: {exc}")
 else:
     st.markdown("### ابدأ برفع ملف MAT أو CSV من الشريط الجانبي")
     st.markdown(
