@@ -10,7 +10,7 @@ A Streamlit research/teaching application for surface electromyography (sEMG) ge
 - User selection of signal matrix, aligned gesture-label vector, repetition/recording identifiers, and EMG channels.
 - Raw EMG CSV and precomputed-feature CSV workflows.
 - Optional Butterworth band-pass and notch filtering when the true sampling rate is supplied.
-- Per-channel MAV, RMS, WL, STD, IEMG, VAR, ZC, and SSC features.
+- Per-channel MAV, RMS, WL, STD, MAD, IEMG, VAR, ZC, and SSC features.
 - Contiguous event/recording-aware window extraction.
 - Train / validation / held-out test partitioning, with optional group isolation.
 - KNN K and PNN sigma tuning on validation only.
