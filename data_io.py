@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import hashlib
 import io
+import re
+from pathlib import Path
 from typing import Any
 
 import numpy as np
@@ -185,6 +187,148 @@ def build_emg_frame_with_file_label(
     frame.insert(0, "sample_index", np.arange(n_samples, dtype=np.int64))
     frame[label_column] = frame[label_column].astype(str)
     return frame, channel_names
+
+
+
+
+_GESTURE_CODE_LABELS = {
+    "cyl": "Cylindrical",
+    "hook": "Hook",
+    "tip": "Tip",
+    "palm": "Palm",
+    "spher": "Spherical",
+    "lat": "Lateral",
+}
+
+
+def detect_paired_gesture_channel_matrices(
+    variables: dict[str, np.ndarray],
+) -> dict[str, Any] | None:
+    """Detect MAT files storing one repetitions-by-samples matrix per gesture/channel.
+
+    Expected variables are named <gesture>_ch1 and <gesture>_ch2. The first
+    matrix axis represents repetitions and the second axis represents ordered
+    samples within each repetition. The helper is deliberately strict so a
+    general MAT file is not misinterpreted as this recording layout.
+    """
+    parsed: dict[str, dict[int, str]] = {}
+    pattern = re.compile(r"^(?P<gesture>[A-Za-z][A-Za-z0-9]*)_ch(?P<channel>[12])$", re.IGNORECASE)
+    for name in variables:
+        match = pattern.fullmatch(str(name).split(".")[-1])
+        if match:
+            gesture = match.group("gesture").lower()
+            channel = int(match.group("channel"))
+            parsed.setdefault(gesture, {})[channel] = name
+
+    if len(parsed) < 2:
+        return None
+
+    incomplete = [
+        gesture for gesture, channels in parsed.items()
+        if set(channels) != {1, 2}
+    ]
+    if incomplete:
+        raise ValueError(
+            "بنية MAT تشبه مصفوفات الحركات متعددة القنوات، لكنها تفتقد أزواج القنوات "
+            "ch1/ch2 للحركات: " + ", ".join(sorted(incomplete))
+        )
+
+    shapes = set()
+    for gesture, channels in parsed.items():
+        for channel, name in channels.items():
+            array = np.asarray(variables[name])
+            if array.ndim != 2 or not np.issubdtype(array.dtype, np.number):
+                raise ValueError(
+                    f"المتغير {name} يجب أن يكون مصفوفة رقمية ثنائية الأبعاد."
+                )
+            if array.shape[0] < 2 or array.shape[1] < 16 or array.shape[1] <= array.shape[0]:
+                raise ValueError(
+                    f"شكل المتغير {name} غير متوافق مع (التكرارات × العينات): {array.shape}."
+                )
+            if not np.isfinite(array).all():
+                raise ValueError(f"المتغير {name} يحتوي قيماً مفقودة أو غير منتهية.")
+            shapes.add(tuple(array.shape))
+
+    if len(shapes) != 1:
+        raise ValueError(
+            "أبعاد مصفوفات الحركات والقنوات غير متطابقة داخل ملف MAT: "
+            + ", ".join(f"{name}={np.asarray(variables[name]).shape}" for pairs in parsed.values() for name in pairs.values())
+        )
+
+    shape = next(iter(shapes))
+    ordered_gestures = sorted(parsed)
+    return {
+        "gesture_codes": ordered_gestures,
+        "gesture_labels": {
+            gesture: _GESTURE_CODE_LABELS.get(gesture, gesture.title())
+            for gesture in ordered_gestures
+        },
+        "shape": shape,
+        "repetitions_per_gesture": int(shape[0]),
+        "samples_per_repetition": int(shape[1]),
+        "variables": parsed,
+    }
+
+
+def build_paired_gesture_mat_frame(
+    variables: dict[str, np.ndarray],
+    subject_id: str,
+    source_file: str,
+) -> tuple[pd.DataFrame, list[str], dict[str, Any]]:
+    """Convert paired gesture/channel MAT matrices into one labelled raw-sEMG table.
+
+    Every matrix row becomes a separate recording. The row index is the
+    repetition number and the column index is the sample index. Class labels
+    come from each variable's gesture prefix, never from the file's sex/name.
+    """
+    info = detect_paired_gesture_channel_matrices(variables)
+    if info is None:
+        raise ValueError(
+            "لم يتم التعرف على بنية مصفوفات الحركة المزدوجة <gesture>_ch1/ch2."
+        )
+
+    repetitions, samples = info["shape"]
+    sample_index = np.tile(np.arange(samples, dtype=np.int64), repetitions)
+    repetition_index = np.repeat(np.arange(1, repetitions + 1, dtype=np.int16), samples)
+    frames = []
+
+    for gesture in info["gesture_codes"]:
+        channels = info["variables"][gesture]
+        ch1 = np.asarray(variables[channels[1]], dtype=np.float64).reshape(-1)
+        ch2 = np.asarray(variables[channels[2]], dtype=np.float64).reshape(-1)
+        recording_ids = [
+            f"{subject_id}_{gesture}_R{rep:02d}"
+            for rep in range(1, repetitions + 1)
+        ]
+        frames.append(pd.DataFrame({
+            "subject_id": str(subject_id),
+            "recording_id": np.repeat(recording_ids, samples),
+            "source_file": str(source_file),
+            "gesture_code": gesture,
+            "gesture_label": info["gesture_labels"][gesture],
+            "repetition": repetition_index,
+            "sample_index": sample_index,
+            "ch_01": ch1,
+            "ch_02": ch2,
+        }))
+
+    frame = pd.concat(frames, ignore_index=True)
+    metadata = {
+        "layout": "gesture_prefix_paired_channels",
+        "subject_id": str(subject_id),
+        "subject_id_source": "MAT filename stem; verify one file per participant",
+        "source_file": str(source_file),
+        "gesture_codes": list(info["gesture_codes"]),
+        "gesture_labels": dict(info["gesture_labels"]),
+        "repetitions_per_gesture": repetitions,
+        "samples_per_repetition": samples,
+        "channels": ["ch_01", "ch_02"],
+        "raw_sample_rows": int(len(frame)),
+        "recordings": int(len(info["gesture_codes"]) * repetitions),
+        "sampling_rate_hz": None,
+        "sampling_rate_source": "not stored in detected MAT variables",
+    }
+    return frame, ["ch_01", "ch_02"], metadata
 
 
 def sha256_bytes(file_bytes: bytes) -> str:
