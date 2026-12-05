@@ -6,12 +6,15 @@ import pandas as pd
 from scipy.signal import butter, filtfilt, iirnotch, sosfiltfilt
 
 
-def _contiguous_slices(frame: pd.DataFrame, boundary_cols: list[str] | tuple[str, ...]):
+def _contiguous_slices(frame: pd.DataFrame, boundary_cols: list[str] | tuple[str, ...], order_col: str | None = None):
     if not boundary_cols:
         yield slice(0, len(frame))
         return
     keys = frame[list(boundary_cols)].astype(str).fillna("<NA>").to_numpy()
     breaks = np.any(keys[1:] != keys[:-1], axis=1)
+    if order_col is not None:
+        order_values = pd.to_numeric(frame[order_col], errors="coerce").to_numpy(float)
+        breaks |= np.diff(order_values) != 1
     starts = np.r_[0, np.flatnonzero(breaks) + 1]
     ends = np.r_[starts[1:], len(frame)]
     for start, end in zip(starts, ends):
@@ -26,6 +29,7 @@ def preprocess_emg(
     notch_hz: float | None = None,
     boundary_cols: list[str] | tuple[str, ...] = (),
     filter_order: int = 4,
+    order_col: str | None = None,
 ) -> tuple[pd.DataFrame, dict]:
     """Apply optional zero-phase Butterworth band-pass and notch filtering.
 
@@ -38,7 +42,7 @@ def preprocess_emg(
         raise ValueError("تردد أخذ العينات يجب أن يكون رقمًا موجبًا.")
     if filter_order < 1 or filter_order > 10:
         raise ValueError("رتبة المرشح يجب أن تكون بين 1 و10.")
-    missing = [c for c in [*channel_cols, *boundary_cols] if c not in frame.columns]
+    missing = [c for c in [*channel_cols, *boundary_cols, *([order_col] if order_col else [])] if c not in frame.columns]
     if missing:
         raise ValueError("أعمدة غير موجودة: " + ", ".join(missing))
     nyquist = sampling_rate / 2.0
@@ -57,7 +61,7 @@ def preprocess_emg(
     result = frame.copy().reset_index(drop=True)
     skipped = 0
     processed = 0
-    for span in _contiguous_slices(result, boundary_cols):
+    for span in _contiguous_slices(result, boundary_cols, order_col):
         length = span.stop - span.start
         if length < 2:
             skipped += 1
@@ -86,6 +90,7 @@ def preprocess_emg(
         "notch_hz": float(notch_hz) if notch_hz is not None else None,
         "filter_order": int(filter_order),
         "boundary_columns": list(boundary_cols),
+        "order_column": order_col,
         "segments_processed": int(processed),
         "segments_skipped_or_partially_skipped": int(skipped),
         "phase": "zero-phase forward-backward",
