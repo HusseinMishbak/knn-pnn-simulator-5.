@@ -5,7 +5,10 @@ import numpy as np
 import pandas as pd
 from sklearn.model_selection import StratifiedGroupKFold
 
-from experiments import run_experiment
+from experiments import run_experiment, _metrics, _per_class
+from core import pnn_predict
+from sklearn.neighbors import KNeighborsClassifier
+from sklearn.preprocessing import LabelEncoder, StandardScaler
 
 
 def _recording_groups(frame: pd.DataFrame, subject_col: str, recording_cols: list[str]) -> np.ndarray:
@@ -57,6 +60,84 @@ def _grouped_train_validation_split(
         "تعذر إنشاء قسم تحقق متوازن يحافظ على استقلال التسجيلات. "
         "أضف تسجيلات مستقلة لكل فئة أو راجع توزيعها."
     )
+
+
+def _run_fixed_parameter_experiment(
+    train: pd.DataFrame,
+    test: pd.DataFrame,
+    feature_cols: list[str],
+    label_col: str,
+    knn_k: int,
+    pnn_sigma: float,
+    pnn_prior: str,
+    seed: int,
+) -> dict:
+    """Evaluate pre-specified parameters when no recording-level validation is possible."""
+    encoder = LabelEncoder()
+    y_train = encoder.fit_transform(train[label_col].astype(str))
+    test_labels = test[label_col].astype(str)
+    if set(test_labels.unique()) != set(encoder.classes_):
+        raise ValueError("فئات الاختبار لا تطابق فئات التدريب.")
+    y_test = encoder.transform(test_labels)
+    class_ids = np.arange(len(encoder.classes_))
+    class_names = [str(value) for value in encoder.classes_]
+
+    scaler = StandardScaler()
+    X_train = scaler.fit_transform(train[feature_cols].to_numpy(dtype=float))
+    X_test = scaler.transform(test[feature_cols].to_numpy(dtype=float))
+
+    used_k = max(1, min(int(knn_k), len(X_train)))
+    knn = KNeighborsClassifier(n_neighbors=used_k, weights="uniform")
+    knn.fit(X_train, y_train)
+    knn_pred = knn.predict(X_test)
+    knn_prob = knn.predict_proba(X_test)
+
+    pnn_pred, pnn_prob = pnn_predict(
+        X_train, y_train, X_test, float(pnn_sigma), class_ids, pnn_prior
+    )
+    test_metrics = {
+        "KNN": _metrics(y_test, knn_pred),
+        "PNN": _metrics(y_test, pnn_pred),
+    }
+    per_class = {
+        "KNN": _per_class(y_test, knn_pred, class_ids, class_names),
+        "PNN": _per_class(y_test, pnn_pred, class_ids, class_names),
+    }
+    confusions = {
+        "KNN": __import__("sklearn.metrics", fromlist=["confusion_matrix"]).confusion_matrix(
+            y_test, knn_pred, labels=class_ids
+        ).tolist(),
+        "PNN": __import__("sklearn.metrics", fromlist=["confusion_matrix"]).confusion_matrix(
+            y_test, pnn_pred, labels=class_ids
+        ).tolist(),
+    }
+    predictions = pd.DataFrame({
+        "true_label": encoder.inverse_transform(y_test),
+        "KNN_prediction": encoder.inverse_transform(knn_pred),
+        "PNN_prediction": encoder.inverse_transform(pnn_pred),
+        "KNN_confidence": np.max(knn_prob, axis=1),
+        "PNN_confidence": np.max(pnn_prob, axis=1),
+    })
+    return {
+        "classes": class_names,
+        "class_ids": class_ids.tolist(),
+        "parameters": {
+            "knn_k": int(used_k),
+            "knn_k_requested": int(knn_k),
+            "pnn_sigma": float(pnn_sigma),
+            "pnn_prior": pnn_prior,
+            "auto_tune": False,
+        },
+        "tuning": pd.DataFrame(columns=["model", "parameter", "validation_macro_f1"]),
+        "validation_metrics": {},
+        "test_metrics": test_metrics,
+        "per_class": per_class,
+        "confusion_matrices": confusions,
+        "predictions": predictions,
+        "seed": int(seed),
+        "scaler": scaler,
+        "encoder": encoder,
+    }
 
 def run_cross_subject_evaluation(
     feature_frame: pd.DataFrame,
@@ -142,26 +223,51 @@ def run_cross_subject_evaluation(
             )
 
         group_ids = _recording_groups(pool, subject_col, recording_cols)
-        train, validation, validation_folds = _grouped_train_validation_split(
-            pool,
-            label_col,
-            group_ids,
-            validation_size,
-            seed + fold_index * 10000,
+        class_group_counts = (
+            pd.DataFrame({"label": pool[label_col].astype(str), "group": group_ids})
+            .groupby("label")["group"].nunique()
         )
+        min_recordings_per_class = int(class_group_counts.min())
 
-        result = run_experiment(
-            train,
-            validation,
-            test,
-            feature_cols,
-            label_col,
-            knn_k=knn_k,
-            pnn_sigma=pnn_sigma,
-            pnn_prior=pnn_prior,
-            auto_tune=auto_tune,
-            seed=seed + fold_index,
-        )
+        if min_recordings_per_class < 2:
+            if auto_tune:
+                raise ValueError(
+                    "يوجد تسجيل واحد فقط لكل فئة في بيانات التدريب. "
+                    "اختر «قيم يدوية» لتثبيت K وSigma مسبقًا؛ لا يمكن إجراء ضبط Validation "
+                    "دون تسجيل مستقل ثانٍ لكل فئة."
+                )
+            train = pool.copy()
+            validation = pool.iloc[0:0].copy()
+            validation_folds = 0
+            result = _run_fixed_parameter_experiment(
+                train, test, feature_cols, label_col,
+                knn_k, pnn_sigma, pnn_prior, seed + fold_index,
+            )
+            validation_fraction = 0.0
+            validation_strategy = "manual parameters; no validation split"
+        else:
+            train, validation, validation_folds = _grouped_train_validation_split(
+                pool,
+                label_col,
+                group_ids,
+                validation_size,
+                seed + fold_index * 10000,
+            )
+            result = run_experiment(
+                train,
+                validation,
+                test,
+                feature_cols,
+                label_col,
+                knn_k=knn_k,
+                pnn_sigma=pnn_sigma,
+                pnn_prior=pnn_prior,
+                auto_tune=auto_tune,
+                seed=seed + fold_index,
+            )
+            validation_fraction = float(len(validation) / (len(train) + len(validation)))
+            validation_strategy = "recording-grouped validation"
+
 
         held_subjects = sorted(pool[subject_col].unique().tolist())
         fold_results.append({
@@ -169,8 +275,9 @@ def run_cross_subject_evaluation(
             "training_subjects": held_subjects,
             "train_windows": int(len(train)),
             "validation_windows": int(len(validation)),
-            "validation_fraction": float(len(validation) / (len(train) + len(validation))),
+            "validation_fraction": float(validation_fraction),
             "validation_folds": int(validation_folds),
+            "validation_strategy": validation_strategy,
             "test_windows": int(len(test)),
             "classes": sorted(all_classes),
             "parameters": result["parameters"],
