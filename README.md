@@ -58,9 +58,9 @@ Available features:
 - MAV — mean absolute value
 - RMS — root mean square
 - WL — waveform length
-- STD — standard deviation
+- STD — sample standard deviation (N−1 normalization, matching MATLAB default)
 - IEMG — integrated EMG
-- VAR — variance
+- VAR — sample variance (N−1 normalization, matching MATLAB default)
 - ZC — zero crossings (threshold-dependent)
 - SSC — slope sign changes (threshold-dependent)
 
