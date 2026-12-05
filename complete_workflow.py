@@ -69,6 +69,12 @@ def run_complete_experiment(
     sampling_rate_hz: float | None = None,
     seed: int = DEFAULT_SEED,
     selected_features: Sequence[str] = DEFAULT_FEATURES,
+    test_size: float = 0.20,
+    validation_size: float = 0.20,
+    auto_tune: bool = True,
+    knn_k: int = 5,
+    pnn_sigma: float = 0.7,
+    pnn_prior: str = "متساوية",
 ) -> dict:
     """Prepare, feature-engineer, split, tune, evaluate, and package run metadata.
 
@@ -85,6 +91,12 @@ def run_complete_experiment(
     label_col = str(label_column).replace("\ufeff", "").strip()
     if not channels:
         raise ValueError("اختر قناة sEMG واحدة على الأقل.")
+    if test_size <= 0 or validation_size <= 0 or test_size + validation_size >= 0.70:
+        raise ValueError("يجب أن تكون نسبتا الاختبار والتحقق موجبتين ومجموعهما أقل من 70%.")
+    if int(knn_k) < 1:
+        raise ValueError("يجب أن تكون قيمة K في KNN موجبة.")
+    if not np.isfinite(float(pnn_sigma)) or float(pnn_sigma) <= 0:
+        raise ValueError("يجب أن تكون Sigma في PNN موجبة.")
     missing = [c for c in [label_col, *channels, *boundaries, *groups] if c not in raw_frame.columns]
     if missing:
         raise ValueError("أعمدة غير موجودة في البيانات: " + ", ".join(sorted(set(missing))))
@@ -224,6 +236,9 @@ def run_complete_experiment(
             + design["message"]
             + " لا يسمح المختبر بتجزئة النوافذ عشوائياً لتجاوز هذا القيد."
         )
+    design["test_size"] = float(test_size)
+    design["validation_size"] = float(validation_size)
+    design["seed"] = int(seed)
 
     split_groups = list(design["split_groups"])
     train, validation, test = split_data(
@@ -231,9 +246,9 @@ def run_complete_experiment(
         model_feature_columns,
         label_col,
         split_groups,
-        float(design["test_size"]),
-        float(design["validation_size"]),
-        int(design["seed"]),
+        float(test_size),
+        float(validation_size),
+        int(seed),
     )
     experiment = run_experiment(
         train,
@@ -241,11 +256,11 @@ def run_complete_experiment(
         test,
         model_feature_columns,
         label_col,
-        knn_k=5,
-        pnn_sigma=0.7,
-        pnn_prior="متساوية",
-        auto_tune=True,
-        seed=int(design["seed"]),
+        knn_k=int(knn_k),
+        pnn_sigma=float(pnn_sigma),
+        pnn_prior=pnn_prior,
+        auto_tune=bool(auto_tune),
+        seed=int(seed),
     )
 
     strategy = (
