@@ -39,6 +39,7 @@ def _choose_window(
     order_col: str | None,
     sampling_rate: float | None,
     target_window_ms: float = DEFAULT_WINDOW_MS,
+    overlap_percent: int = DEFAULT_OVERLAP_PERCENT,
 ) -> tuple[int, int, int]:
     grouping = [label_col, *boundary_cols]
     runs = list(_contiguous_runs(frame, grouping, order_col))
@@ -55,7 +56,7 @@ def _choose_window(
         raise ValueError(
             "أطول مقطع متصل أقصر من 16 عينة؛ لا يمكن استخراج خصائص زمنية موثوقة."
         )
-    step = max(1, int(round(window * (1 - DEFAULT_OVERLAP_PERCENT / 100.0))))
+    step = max(1, int(round(window * (1 - overlap_percent / 100.0))))
     return window, step, max_run
 
 
@@ -69,6 +70,12 @@ def run_complete_experiment(
     sampling_rate_hz: float | None = None,
     seed: int = DEFAULT_SEED,
     selected_features: Sequence[str] = DEFAULT_FEATURES,
+    window_duration_ms: float = DEFAULT_WINDOW_MS,
+    overlap_percent: int = DEFAULT_OVERLAP_PERCENT,
+    apply_bandpass: bool = True,
+    notch_hz: float | None = None,
+    filter_order: int = 4,
+    pnn_prior: str = "متساوية",
 ) -> dict:
     """Prepare, feature-engineer, split, tune, evaluate, and package run metadata.
 
@@ -85,15 +92,25 @@ def run_complete_experiment(
     label_col = str(label_column).replace("\ufeff", "").strip()
     if not channels:
         raise ValueError("اختر قناة sEMG واحدة على الأقل.")
-    missing = [c for c in [label_col, *channels, *boundaries, *groups] if c not in raw_frame.columns]
+
+    raw_name_map = {
+        str(column).replace("\ufeff", "").strip(): column
+        for column in raw_frame.columns
+    }
+    missing = [
+        c for c in [label_col, *channels, *boundaries, *groups]
+        if c not in raw_name_map
+    ]
     if missing:
         raise ValueError("أعمدة غير موجودة في البيانات: " + ", ".join(sorted(set(missing))))
 
-    quality_before = audit_raw_dataset(raw_frame, channels, label_col)
+    raw_label_col = raw_name_map[label_col]
+    raw_channels = [raw_name_map[c] for c in channels]
+    quality_before = audit_raw_dataset(raw_frame, raw_channels, raw_label_col)
     cleaned, cleaning_log = clean_raw_dataset(
         raw_frame,
-        channel_cols=channels,
-        label_col=label_col,
+        channel_cols=raw_channels,
+        label_col=raw_label_col,
         drop_exact_duplicates=False,
         drop_invalid_signal_rows=False,
     )
@@ -112,19 +129,27 @@ def run_complete_experiment(
         )
 
     rate = _usable_sampling_rate(sampling_rate_hz)
+    if not np.isfinite(float(window_duration_ms)) or float(window_duration_ms) <= 0:
+        raise ValueError("مدة النافذة يجب أن تكون أكبر من صفر مللي ثانية.")
+    if int(overlap_percent) < 0 or int(overlap_percent) > 90:
+        raise ValueError("نسبة تداخل النوافذ يجب أن تكون بين 0 و90%.")
+    if int(filter_order) < 1 or int(filter_order) > 10:
+        raise ValueError("رتبة المرشح يجب أن تكون بين 1 و10.")
     order_col = "sample_index" if "sample_index" in cleaned.columns else None
     window, step, max_run = _choose_window(
-        cleaned, label_col, boundaries, order_col, rate
+        cleaned, label_col, boundaries, order_col, rate,
+        target_window_ms=float(window_duration_ms),
+        overlap_percent=int(overlap_percent),
     )
 
     processed = cleaned.copy()
     bandpass = None
-    notch_hz = None
+    chosen_notch = None
     filter_details = {
         "sampling_rate_hz": rate,
         "bandpass_hz": None,
         "notch_hz": None,
-        "filter_order": None,
+        "filter_order": int(filter_order),
         "boundary_columns": [label_col, *boundaries],
         "order_column": order_col,
         "segments_processed": 0,
@@ -137,48 +162,66 @@ def run_complete_experiment(
         np.isfinite(pd.to_numeric(processed[c], errors="coerce").to_numpy(float)).all()
         for c in channels
     )
-    if rate is None:
+    if rate is None and (apply_bandpass or notch_hz is not None):
         processing_notes.append(
-            "لم يطبق Band-pass لأن تردد أخذ العينات غير متوفر أو غير موثوق."
+            "لم تطبق المرشحات لأن تردد أخذ العينات غير متوفر أو غير موثوق."
         )
-    elif not finite_channels:
+    elif not finite_channels and (apply_bandpass or notch_hz is not None):
         processing_notes.append(
-            "لم يطبق Band-pass لأن بعض قنوات الإشارة تحتوي قيماً مفقودة/غير رقمية؛ "
+            "لم تطبق المرشحات لأن بعض قنوات الإشارة تحتوي قيماً مفقودة/غير رقمية؛ "
             "لم تُحذف هذه الصفوف تلقائياً."
         )
-    else:
+    elif rate is not None:
         nyquist = rate / 2.0
-        high_cut = min(450.0, nyquist * 0.90)
-        if high_cut > 30.0:
-            bandpass = (20.0, high_cut)
+        if apply_bandpass:
+            high_cut = min(450.0, nyquist * 0.90)
+            if high_cut > 30.0:
+                bandpass = (20.0, high_cut)
+            else:
+                processing_notes.append(
+                    f"لم يطبق Band-pass لأن تردد Nyquist ({nyquist:g} Hz) "
+                    "لا يتيح نطاقاً عملياً آمناً."
+                )
+        if notch_hz is not None:
+            notch_value = float(notch_hz)
+            if 0 < notch_value < nyquist:
+                chosen_notch = notch_value
+            else:
+                raise ValueError(
+                    f"تردد Notch ({notch_value:g} Hz) يجب أن يكون موجباً وأقل من Nyquist ({nyquist:g} Hz)."
+                )
+        if bandpass is not None or chosen_notch is not None:
             processed, filter_details = preprocess_emg(
                 processed,
                 channels,
                 rate,
                 bandpass=bandpass,
-                notch_hz=None,
+                notch_hz=chosen_notch,
                 boundary_cols=[label_col, *boundaries],
-                filter_order=4,
+                filter_order=int(filter_order),
                 order_col=order_col,
             )
-            processing_notes.append(
-                f"طُبق Butterworth Band-pass بين 20 و{high_cut:g} Hz، "
-                "بمرشح صفري الطور، مع احترام حدود التسجيلات."
-            )
+            if bandpass is not None:
+                processing_notes.append(
+                    f"طُبق Butterworth Band-pass بين 20 و{bandpass[1]:g} Hz "
+                    "بمرشح صفري الطور، مع احترام حدود التسجيلات."
+                )
+            if chosen_notch is not None:
+                processing_notes.append(
+                    f"طُبق Notch عند {chosen_notch:g} Hz كما اختاره المستخدم."
+                )
             if filter_details["segments_skipped_or_partially_skipped"]:
                 processing_notes.append(
                     "بعض المقاطع القصيرة لم تُرشّح؛ احتُفظ بها دون تغيير."
                 )
-        else:
-            processing_notes.append(
-                f"لم يطبق Band-pass لأن تردد Nyquist ({nyquist:g} Hz) "
-                "لا يتيح نطاقاً عملياً آمناً."
-            )
-
-    processing_notes.append(
-        "لم يطبق Notch تلقائياً؛ يجب تأكيد تردد تداخل الكهرباء 50 أو 60 Hz "
-        "من بيئة التسجيل قبل تفعيله."
-    )
+        elif not apply_bandpass and chosen_notch is None:
+            processing_notes.append("لم تُفعّل أي مرشحات؛ احتُفظ بالإشارة كما هي.")
+    if notch_hz is None:
+        processing_notes.append(
+            "لم يطبق Notch؛ لا يُفترض تردد تداخل كهربائي دون تأكيد المستخدم."
+        )
+    if not apply_bandpass and chosen_notch is None:
+        processing_notes.append("لم تُفعّل المرشحات؛ احتُفظ بالإشارة كما هي.")
 
     feature_set = list(dict.fromkeys(str(x).upper() for x in selected_features))
     if not feature_set:
@@ -194,13 +237,36 @@ def run_complete_experiment(
         threshold=0.01,
         order_col=order_col,
     )
+    # Numeric identifiers (e.g. subject_id=1 or repetition=2) are metadata,
+    # never model predictors. Keep only the engineered signal features.
+    non_feature_columns = {
+        label_col, "sample_index", "window_start", "window_end",
+        *boundaries, *groups,
+    }
     model_feature_columns = [
-        c for c in features.select_dtypes(include=np.number).columns
-        if c not in {"sample_index", "window_start", "window_end"}
+        column for column in features.select_dtypes(include=np.number).columns
+        if column not in non_feature_columns
     ]
     if not model_feature_columns:
         raise ValueError("لم يتم إنشاء أي خصائص رقمية قابلة للتدريب.")
     feature_classes = sorted(features[label_col].astype(str).unique().tolist())
+    usable_feature_rows = features[
+        [label_col, *model_feature_columns]
+    ].replace([np.inf, -np.inf], np.nan).dropna()
+    feature_summary_rows = []
+    for class_name, class_frame in usable_feature_rows.groupby(label_col, sort=True):
+        for feature_name in model_feature_columns[:20]:
+            values = pd.to_numeric(class_frame[feature_name], errors="coerce").dropna()
+            if values.empty:
+                continue
+            feature_summary_rows.append({
+                "class": str(class_name),
+                "feature": feature_name,
+                "count": int(values.size),
+                "mean": float(values.mean()),
+                "std": float(values.std(ddof=1)) if values.size > 1 else None,
+                "median": float(values.median()),
+            })
     if len(feature_classes) < 2:
         raise ValueError(
             "بعد استخراج النوافذ لم تبقَ فئتان على الأقل. راجع التسميات وأطوال التسجيلات."
@@ -243,7 +309,7 @@ def run_complete_experiment(
         label_col,
         knn_k=5,
         pnn_sigma=0.7,
-        pnn_prior="متساوية",
+        pnn_prior=pnn_prior,
         auto_tune=True,
         seed=int(design["seed"]),
     )
@@ -268,6 +334,8 @@ def run_complete_experiment(
     dataset.update({
         "raw_samples": int(len(cleaned)),
         "feature_rows": int(len(features)),
+        "feature_rows_complete": int(len(usable_feature_rows)),
+        "feature_summary_features": model_feature_columns[:20],
         "channels": channels,
         "classes": feature_classes,
         "is_synthetic": bool(dataset.get("is_synthetic", False)),
@@ -281,15 +349,16 @@ def run_complete_experiment(
     preprocessing = {
         "sampling_rate_hz": rate,
         "bandpass_hz": list(bandpass) if bandpass else None,
-        "notch_hz": notch_hz,
-        "filtering_enabled": bool(bandpass),
-        "filter_order": 4 if bandpass else None,
+        "notch_hz": chosen_notch,
+        "filtering_enabled": bool(bandpass or chosen_notch is not None),
+        "filter_order": int(filter_order) if (bandpass or chosen_notch is not None) else None,
         "filter_phase": filter_details.get("phase"),
         "filter_segments_processed": int(filter_details.get("segments_processed", 0)),
         "filter_segments_skipped": int(filter_details.get("segments_skipped_or_partially_skipped", 0)),
         "window_samples": int(window),
         "window_duration_ms": float(window / rate * 1000.0) if rate else None,
-        "overlap_percent": DEFAULT_OVERLAP_PERCENT,
+        "target_window_duration_ms": float(window_duration_ms),
+        "overlap_percent": int(overlap_percent),
         "step_samples": int(step),
         "max_contiguous_run_samples": int(max_run),
         "selected_features": feature_set,
@@ -300,6 +369,7 @@ def run_complete_experiment(
     return {
         "processed_raw": processed,
         "features": features,
+        "feature_summary": feature_summary_rows,
         "model_feature_columns": model_feature_columns,
         "label_column": label_col,
         "channels": channels,
