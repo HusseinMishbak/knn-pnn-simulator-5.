@@ -928,6 +928,10 @@ if feature_frame is not None:
                 "عند وجود مشاركين اثنين فقط، ينفذ التطبيق اتجاهين: التدريب على الأول والاختبار على الثاني، "
                 "ثم يعكس الاتجاه. تعامل مع المتوسط بوصفه وصفًا أوليًا لا تقديرًا عامًا للتعميم."
             )
+            st.caption(
+                "إذا كان لدى الشخص المستخدم للتدريب تسجيل واحد فقط لكل إيماءة، اختر «قيم يدوية». "
+                "سيستخدم التطبيق جميع تسجيلات التدريب ويترك ضبط Validation، مع إبقاء الشخص المختبَر خارج التدريب."
+            )
             cross_key = (
                 file_token, tuple(selected_model_features), label_col, cross_subject_col,
                 tuple(cross_recording_cols), float(val_size), int(seed),
@@ -978,7 +982,14 @@ if feature_frame is not None:
                         "مشاركو التدريب": ", ".join(fold["training_subjects"]),
                         "نوافذ التدريب": fold["train_windows"],
                         "نوافذ التحقق": fold["validation_windows"],
-                        "نسبة التحقق الفعلية": f"{fold['validation_fraction']:.1%}",
+                        "نسبة التحقق الفعلية": (
+                            f"{fold['validation_fraction']:.1%}"
+                            if fold["validation_folds"] else "لا يوجد — قيم يدوية"
+                        ),
+                        "استراتيجية التحقق": (
+                            "مجموعات تسجيلات"
+                            if fold["validation_folds"] else "لا يوجد — معلمات محددة مسبقًا"
+                        ),
                         "طيات التحقق": fold["validation_folds"],
                         "نوافذ الاختبار": fold["test_windows"],
                         "K": fold["parameters"]["knn_k"],
