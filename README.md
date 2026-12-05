@@ -72,7 +72,7 @@ ZC/SSC thresholds depend on signal units and scale. Record the threshold used. W
 - **Validation:** selects K and sigma using Macro-F1.
 - **Final test:** held out for final evaluation only.
 
-StandardScaler is fitted on training data only and then applied to validation and test. When group identifiers are selected, each group remains entirely in one partition. Use a subject identifier when the research question concerns generalisation to unseen people; use recording/trial/repetition identifiers for independent recording or repetition splits. Row-wise random splitting does not establish subject-independent generalisation.
+StandardScaler is fitted on training data only and then applied to validation and test. When group identifiers are selected, each group remains entirely in one partition. If a subject/participant/person identifier is among the selected columns, the first person identifier takes precedence and keeps the entire person in one partition; recording/trial fields remain segmentation metadata. Without a person identifier, the selected columns form a composite group. Use a subject identifier when the research question concerns generalisation to unseen people; use recording/trial/repetition identifiers for independent recording or repetition splits. Row-wise random splitting does not establish subject-independent generalisation.
 
 If every class cannot be preserved across the three partitions under the selected grouping, the application stops and asks the user to revisit the grouping/data instead of silently dropping a class.
 
