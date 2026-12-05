@@ -54,7 +54,7 @@ def preprocess_emg(
             raise ValueError("تردد Notch يجب أن يكون أقل من تردد Nyquist.")
         notch = iirnotch(float(notch_hz), Q=30, fs=sampling_rate)
 
-    result = frame.copy()
+    result = frame.copy().reset_index(drop=True)
     skipped = 0
     processed = 0
     for span in _contiguous_slices(result, boundary_cols):
