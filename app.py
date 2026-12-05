@@ -1383,14 +1383,28 @@ if raw_frame is not None:
                 key=f"complete_fs_{str(file_token)[:12]}",
                 help="استخدم القيمة الموثقة من قاعدة البيانات أو جهاز التسجيل. اتركها صفراً إذا لم تكن معروفة؛ لن يخترع المختبر تردداً.",
             )
-            complete_window_ms = st.number_input(
-                "مدة نافذة التحليل (ms)",
-                min_value=20.0,
-                max_value=2000.0,
-                value=200.0,
-                step=10.0,
-                key=f"complete_window_ms_{str(file_token)[:12]}",
-            )
+            if complete_sampling_rate > 0:
+                complete_window_ms = st.number_input(
+                    "مدة نافذة التحليل (ms)",
+                    min_value=20.0,
+                    max_value=2000.0,
+                    value=200.0,
+                    step=10.0,
+                    key=f"complete_window_ms_{str(file_token)[:12]}",
+                    help="يحوّل المختبر هذه المدة إلى عينات باستخدام تردد أخذ العينات الذي أدخلته.",
+                )
+                complete_window_samples = 200
+            else:
+                complete_window_ms = 200.0
+                complete_window_samples = int(st.number_input(
+                    "طول النافذة (عدد العينات)",
+                    min_value=16,
+                    max_value=2000,
+                    value=200,
+                    step=16,
+                    key=f"complete_window_samples_{str(file_token)[:12]}",
+                    help="لا يوجد تردد أخذ عينات موثق في الملفات؛ لذلك يُحدد طول النافذة بالعينات لا بالمللي ثانية.",
+                ))
             complete_overlap = st.slider(
                 "تداخل النوافذ (%)",
                 min_value=0,
@@ -1449,6 +1463,7 @@ if raw_frame is not None:
             st.session_state.get("cleaning_config_token"),
             float(complete_sampling_rate),
             float(complete_window_ms),
+            int(complete_window_samples),
             int(complete_overlap),
             tuple(complete_feature_set),
             bool(complete_apply_bandpass),
@@ -1489,6 +1504,7 @@ if raw_frame is not None:
                     seed=17,
                     selected_features=complete_feature_set,
                     window_duration_ms=float(complete_window_ms),
+                    window_samples_if_unknown=int(complete_window_samples),
                     overlap_percent=int(complete_overlap),
                     apply_bandpass=bool(complete_apply_bandpass),
                     notch_hz=complete_notch_hz,
