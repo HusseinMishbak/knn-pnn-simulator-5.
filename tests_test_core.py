@@ -183,6 +183,82 @@ class CoreTests(unittest.TestCase):
                 self.assertLessEqual(value, 1.0)
         self.assertIn("validation_macro_f1", result["tuning"].columns)
 
+
+    def test_end_to_end_mat_to_features_models_and_thesis_report(self):
+        buffer = io.BytesIO()
+        rng = np.random.default_rng(42)
+        samples_per_gesture = 120
+        labels = np.tile(np.repeat([1, 2, 3], samples_per_gesture), 3)
+        repetitions = np.repeat([1, 2, 3], 3 * samples_per_gesture)
+        t = np.arange(len(labels), dtype=float)
+        signal = np.column_stack([
+            np.sin(t * (0.015 + labels * 0.006)) * labels + rng.normal(0, .03, len(t)),
+            np.cos(t * (0.012 + labels * 0.004)) * (labels + .5) + rng.normal(0, .03, len(t)),
+            np.sin(t * .03) * (labels * .5) + rng.normal(0, .02, len(t)),
+        ])
+        savemat(buffer, {
+            "emg": signal,
+            "restimulus": labels.reshape(-1, 1),
+            "rerepetition": repetitions.reshape(-1, 1),
+            "Frequency": np.array([[200.0]]),
+            "Subject": np.array([[2]]),
+        })
+        variables = load_mat_variables(buffer.getvalue())
+        raw, channel_names = build_emg_frame(
+            variables, "emg", "restimulus", ["rerepetition"], [0, 1, 2]
+        )
+        self.assertEqual(raw.shape[0], len(labels))
+        self.assertEqual(channel_names, ["ch_01", "ch_02", "ch_03"])
+        self.assertEqual(float(np.asarray(variables["Frequency"]).squeeze()), 200.0)
+
+        feature_frame = extract_features(
+            raw, "restimulus", channel_names, ["rerepetition"], 20, 20,
+            ["MAV", "RMS", "MAD", "WL", "STD"], order_col="sample_index"
+        )
+        feature_cols = [
+            column for column in feature_frame.select_dtypes(include=np.number).columns
+            if column not in ("window_start", "window_end")
+        ]
+        train, validation, test = split_data(
+            feature_frame, feature_cols, "restimulus", ["rerepetition"],
+            test_size=.2, validation_size=.2, seed=11
+        )
+        result = run_experiment(
+            train, validation, test, feature_cols, "restimulus",
+            knn_k=3, pnn_sigma=.7, auto_tune=False, seed=11
+        )
+        self.assertEqual(set(result["test_metrics"]), {"KNN", "PNN"})
+        self.assertEqual(len(result["predictions"]), len(test))
+
+        from reporting import build_thesis_reports
+        payload = {
+            "generated_at": "2026-12-05T00:00:00+00:00",
+            "dataset": {
+                "name": "S2_E2_A1.mat", "kind": "NinaPro MAT",
+                "sha256": "synthetic-test-fixture", "raw_samples": len(raw),
+                "feature_rows": len(feature_frame), "channels": channel_names,
+                "classes": ["1", "2", "3"], "is_synthetic": False,
+            },
+            "preprocessing": {
+                "sampling_rate_hz": 200.0, "window_samples": 20,
+                "overlap_percent": 0, "bandpass_hz": None, "notch_hz": None,
+            },
+            "split": {
+                "strategy": "repetition-independent",
+                "train": len(train), "validation": len(validation), "test": len(test),
+            },
+            "features": feature_cols,
+            "seed": 11,
+            "parameters": result["parameters"],
+            "validation_metrics": result["validation_metrics"],
+            "test_metrics": result["test_metrics"],
+            "per_class": result["per_class"],
+            "software_versions": {"python": "test"},
+        }
+        docx_bytes, pdf_bytes = build_thesis_reports(payload, [])
+        self.assertTrue(docx_bytes.startswith(b"PK"))
+        self.assertTrue(pdf_bytes.startswith(b"%PDF"))
+
     def test_report_requires_final_test_results(self):
         with self.assertRaises(ValueError):
             build_thesis_reports({"test_metrics": {}}, [])
