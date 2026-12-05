@@ -204,13 +204,36 @@ def run_complete_experiment(
         threshold=0.01,
         order_col=order_col,
     )
+    # Numeric identifiers (e.g. subject_id=1 or repetition=2) are metadata,
+    # never model predictors. Keep only the engineered signal features.
+    non_feature_columns = {
+        label_col, "sample_index", "window_start", "window_end",
+        *boundaries, *groups,
+    }
     model_feature_columns = [
-        c for c in features.select_dtypes(include=np.number).columns
-        if c not in {"sample_index", "window_start", "window_end"}
+        column for column in features.select_dtypes(include=np.number).columns
+        if column not in non_feature_columns
     ]
     if not model_feature_columns:
         raise ValueError("لم يتم إنشاء أي خصائص رقمية قابلة للتدريب.")
     feature_classes = sorted(features[label_col].astype(str).unique().tolist())
+    usable_feature_rows = features[
+        [label_col, *model_feature_columns]
+    ].replace([np.inf, -np.inf], np.nan).dropna()
+    feature_summary_rows = []
+    for class_name, class_frame in usable_feature_rows.groupby(label_col, sort=True):
+        for feature_name in model_feature_columns[:20]:
+            values = pd.to_numeric(class_frame[feature_name], errors="coerce").dropna()
+            if values.empty:
+                continue
+            feature_summary_rows.append({
+                "class": str(class_name),
+                "feature": feature_name,
+                "count": int(values.size),
+                "mean": float(values.mean()),
+                "std": float(values.std(ddof=1)) if values.size > 1 else None,
+                "median": float(values.median()),
+            })
     if len(feature_classes) < 2:
         raise ValueError(
             "بعد استخراج النوافذ لم تبقَ فئتان على الأقل. راجع التسميات وأطوال التسجيلات."
@@ -278,6 +301,8 @@ def run_complete_experiment(
     dataset.update({
         "raw_samples": int(len(cleaned)),
         "feature_rows": int(len(features)),
+        "feature_rows_complete": int(len(usable_feature_rows)),
+        "feature_summary_features": model_feature_columns[:20],
         "channels": channels,
         "classes": feature_classes,
         "is_synthetic": bool(dataset.get("is_synthetic", False)),
@@ -310,6 +335,7 @@ def run_complete_experiment(
     return {
         "processed_raw": processed,
         "features": features,
+        "feature_summary": feature_summary_rows,
         "model_feature_columns": model_feature_columns,
         "label_column": label_col,
         "channels": channels,
