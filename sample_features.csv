@@ -1,0 +1,13 @@
+﻿MAV_ch1,RMS_ch1,WL_ch1,label
+0.12,0.18,1.4,gesture_1
+0.14,0.2,1.5,gesture_1
+0.31,0.39,2.7,gesture_1
+0.34,0.42,2.9,gesture_1
+0.19,0.25,1.9,gesture_2
+0.21,0.28,2.0,gesture_2
+0.11,0.17,1.3,gesture_2
+0.13,0.19,1.6,gesture_2
+0.29,0.37,2.6,gesture_3
+0.32,0.41,2.8,gesture_3
+0.18,0.24,1.8,gesture_3
+0.22,0.29,2.1,gesture_3
