@@ -1337,6 +1337,7 @@ if raw_frame is not None:
                     "split_class_counts": workflow["split_class_counts"],
                     "experiment_design": workflow["experiment_design"],
                     "processing_notes": workflow["processing_notes"],
+                    "feature_summary": workflow["feature_summary"],
                     "workflow_mode": "complete automatic workflow",
                 })
 
