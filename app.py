@@ -950,7 +950,6 @@ if raw_frame is not None:
             split_groups = [str(c).replace("\ufeff", "").strip() for c in split_groups]
             metadata_cols = [str(c).replace("\ufeff", "").strip() for c in metadata_cols]
 
-        raw_frame[label_col] = raw_frame[label_col].astype(str)
         with st.expander("تقرير فحص جودة البيانات", expanded=mode == "ملف مضغوط ZIP — مجموعة تسجيلات"):
             try:
                 quality_report = audit_raw_dataset(raw_frame, channels, label_col)
@@ -976,6 +975,7 @@ if raw_frame is not None:
             except Exception as audit_exc:
                 st.warning(f"تعذر إنشاء تقرير الجودة: {audit_exc}")
 
+        raw_frame[label_col] = raw_frame[label_col].astype(str)
         all_labels = sorted(raw_frame[label_col].dropna().unique().tolist())
         excluded_labels = st.multiselect("فئات لا تريد إدراجها في التدريب (اختياري)", all_labels, default=[])
         if excluded_labels:
