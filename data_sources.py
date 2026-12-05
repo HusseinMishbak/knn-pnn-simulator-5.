@@ -225,11 +225,17 @@ def load_zip_csv_dataset(
                 if field not in frame.columns:
                     frame[field] = value
                     inferred_fields.append(field)
+                else:
+                    existing = frame[field]
+                    empty_mask = existing.isna() | existing.astype(str).str.strip().eq("")
+                    fill_count = int(empty_mask.sum())
+                    if fill_count:
+                        frame.loc[empty_mask, field] = value
+                        inferred_fields.append(f"{field} (filled {fill_count} empty rows)")
 
-            # Preserve a supplied recording_id. For multi-file archives, source_file
-            # is the unique physical file boundary even when local recording numbers repeat.
-            if "recording_id" not in frame.columns and inferred.get("recording_id"):
-                frame["recording_id"] = inferred["recording_id"]
+            # Preserve any explicit recording identifier. If absent, use the
+            # filename-derived identifier; source_file separately retains the
+            # physical archive member as an independent boundary.
 
             frame["source_file"] = info.filename
             frame["archive_member"] = info.filename
