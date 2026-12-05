@@ -24,6 +24,7 @@ from data_sources import load_zip_csv_dataset, clean_raw_dataset, audit_raw_data
 from reporting import build_thesis_reports
 from experiment_design import recommend_experiment_design
 from gesture_labels import infer_recording_gesture
+from complete_workflow import run_complete_experiment
 from signal_processing import preprocess_emg
 
 st.set_page_config(
@@ -388,6 +389,9 @@ def make_report_payload(dataset, preprocessing, split_counts, split_strategy,
         "validation_metrics": experiment["validation_metrics"],
         "test_metrics": experiment["test_metrics"],
         "per_class": experiment["per_class"],
+        "tuning": experiment["tuning"].to_dict(orient="records"),
+        "classes": list(experiment["classes"]),
+        "confusion_matrices": experiment["confusion_matrices"],
         "software_versions": {
             "python": __import__("platform").python_version(),
             "streamlit": st.__version__,
@@ -799,8 +803,9 @@ if mode in ("NinaPro / MATLAB MAT", "بيانات EMG خاصة / MATLAB MAT"):
                     split_options = list(segment_cols)
                     metadata_cols = list(segment_cols)
                     if subject_variable:
+                        segment_cols = list(dict.fromkeys(["subject_id", *segment_cols]))
                         split_options.insert(0, "subject_id")
-                        metadata_cols.append("subject_id")
+                        metadata_cols = list(dict.fromkeys([*metadata_cols, "subject_id"]))
 
                     unique_subjects = set(subjects)
                     default_split = []
@@ -1137,6 +1142,7 @@ elif mode == "بيانات اصطناعية للتجربة البرمجية فق
 if file_token and st.session_state.get("dataset_token") != file_token:
     for key in ("saved_features", "saved_experiment", "saved_cross_subject_experiment",
                 "saved_figures", "saved_report_payload", "experiment_token", "cross_experiment_token",
+                "complete_workflow_token", "complete_workflow_run", "complete_workflow_error",
                 "experiment_split_groups", "auto_experiment_design", "auto_experiment_design_applied",
                 "processed_raw", "processing_token", "preprocessing_meta",
                 "cleaned_raw", "cleaning_log", "cleaning_config_token"):
@@ -1181,7 +1187,8 @@ if raw_frame is not None:
             if st.session_state.get("cleaning_config_token") != cleaning_config:
                 for key in ("cleaned_raw", "cleaning_log", "processed_raw", "saved_features",
                             "saved_experiment", "saved_cross_subject_experiment",
-                            "saved_figures", "saved_report_payload", "processing_token",
+                            "saved_figures", "saved_report_payload", "complete_workflow_token",
+                            "complete_workflow_run", "processing_token",
                             "preprocessing_meta"):
                     st.session_state.pop(key, None)
                 st.session_state["cleaning_config_token"] = cleaning_config
@@ -1264,127 +1271,312 @@ if raw_frame is not None:
             raw_frame[label_col].value_counts().rename_axis("Gesture label").reset_index(name="Samples"),
             use_container_width=True,
         )
-        with st.expander("إعدادات المرشحات — اختيارية"):
-            apply_bandpass = st.checkbox("تطبيق Band-pass filter")
-            filter_rate = st.number_input(
+
+        st.markdown("#### إعدادات التشغيل الشامل")
+        with st.expander("مراجعة إعدادات التجربة والمعالجة", expanded=True):
+            complete_sampling_rate = st.number_input(
                 "تردد أخذ العينات الحقيقي (Hz)",
-                min_value=0.0, value=float(preprocessing_info.get("sampling_rate_hz") or 0.0), step=10.0,
-                help="لا تفعّل المرشحات قبل إدخال تردد أخذ العينات الصحيح من وصف قاعدة البيانات أو جهاز التسجيل.",
+                min_value=0.0,
+                value=float(preprocessing_info.get("sampling_rate_hz") or 0.0),
+                step=10.0,
+                key=f"complete_fs_{str(file_token)[:12]}",
+                help="استخدم القيمة الموثقة من قاعدة البيانات أو جهاز التسجيل. اتركها صفراً إذا لم تكن معروفة؛ لن يخترع المختبر تردداً.",
             )
-            default_low_cut = min(20.0, max(0.5, filter_rate * 0.05)) if filter_rate > 0 else 20.0
-            default_high_cut = min(450.0, filter_rate * 0.45) if filter_rate > 0 else 450.0
-            low_cut = st.number_input("الحد الأدنى للمرشح (Hz)", min_value=0.1, value=float(default_low_cut), step=1.0)
-            high_cut = st.number_input("الحد الأعلى للمرشح (Hz)", min_value=0.2, value=float(default_high_cut), step=5.0)
-            notch_choice = st.selectbox("Notch filter", ["بدون", "50 Hz", "60 Hz"])
-            filter_order = st.slider("رتبة Butterworth", 1, 8, 4)
-        processing_config_token = (file_token, label_col, subject_variable, tuple(excluded_labels),
-                                   tuple(channels), tuple(segment_cols), tuple(metadata_cols),
-                                   apply_bandpass, filter_rate, low_cut, high_cut, notch_choice, filter_order)
-        if st.session_state.get("processing_config_token") != processing_config_token:
-            for key in ("processed_raw", "saved_features", "saved_experiment",
-                        "saved_cross_subject_experiment", "saved_figures",
-                        "saved_report_payload", "preprocessing_meta", "processing_token",
-                        "extraction_config_token"):
-                st.session_state.pop(key, None)
-            preprocessing_info.update({
-                "sampling_rate_hz": None, "bandpass_hz": None, "notch_hz": None,
-                "filtering_enabled": False,
-            })
-            st.session_state["processing_config_token"] = processing_config_token
-        if st.button("تطبيق إعدادات المعالجة وتجهيز الإشارة", type="primary"):
+            complete_window_ms = st.number_input(
+                "مدة نافذة التحليل (ms)",
+                min_value=20.0,
+                max_value=2000.0,
+                value=200.0,
+                step=10.0,
+                key=f"complete_window_ms_{str(file_token)[:12]}",
+            )
+            complete_overlap = st.slider(
+                "تداخل النوافذ (%)",
+                min_value=0,
+                max_value=90,
+                value=50,
+                step=5,
+                key=f"complete_overlap_{str(file_token)[:12]}",
+            )
+            complete_feature_set = st.multiselect(
+                "الخصائص الزمنية",
+                ["MAV", "RMS", "WL", "STD", "MAD", "IEMG", "VAR", "ZC", "SSC"],
+                default=["MAV", "RMS", "WL", "STD", "MAD"],
+                key=f"complete_features_{str(file_token)[:12]}",
+            )
+            complete_apply_bandpass = st.checkbox(
+                "تطبيق Band-pass تلقائياً عند توفر تردد عينات صالح",
+                value=True,
+                key=f"complete_bandpass_{str(file_token)[:12]}",
+            )
+            complete_notch_choice = st.selectbox(
+                "مرشح Notch لإزالة تداخل الكهرباء",
+                ["بدون", "50 Hz", "60 Hz"],
+                index=0,
+                key=f"complete_notch_{str(file_token)[:12]}",
+                help="فعّله فقط إذا كان تردد التداخل معروفاً في بيئة التسجيل.",
+            )
+            complete_filter_order = st.slider(
+                "رتبة Butterworth",
+                min_value=1,
+                max_value=8,
+                value=4,
+                key=f"complete_filter_order_{str(file_token)[:12]}",
+            )
+            complete_pnn_prior = st.selectbox(
+                "الاحتمال القبلي لـ PNN",
+                ["متساوية", "حسب تكرار الفئة"],
+                index=0,
+                key=f"complete_pnn_prior_{str(file_token)[:12]}",
+            )
+            st.caption(
+                "يختار المختبر K وSigma تلقائياً باستخدام Validation فقط. "
+                "تبقى مجموعة Test محفوظة للتقييم النهائي."
+            )
+        complete_notch_hz = (
+            None if complete_notch_choice == "بدون"
+            else float(complete_notch_choice.split()[0])
+        )
+
+        complete_workflow_key = (
+            str(file_token),
+            str(label_col),
+            tuple(channels),
+            tuple(segment_cols),
+            tuple(metadata_cols),
+            tuple(sorted(excluded_labels)),
+            st.session_state.get("cleaning_config_token"),
+            float(complete_sampling_rate),
+            float(complete_window_ms),
+            int(complete_overlap),
+            tuple(complete_feature_set),
+            bool(complete_apply_bandpass),
+            complete_notch_hz,
+            int(complete_filter_order),
+            complete_pnn_prior,
+        )
+        existing_complete_key = st.session_state.get("complete_workflow_token")
+        if existing_complete_key is not None and existing_complete_key != complete_workflow_key:
+            for stale_key in (
+                "complete_workflow_token", "complete_workflow_run",
+                "saved_features", "saved_experiment", "saved_figures",
+                "saved_report_payload", "features_label",
+                "features_split_groups", "features_metadata_cols",
+            ):
+                st.session_state.pop(stale_key, None)
+
+        st.markdown("#### التشغيل الشامل للتجربة")
+        st.caption(
+            "ينفذ الإجراء التالي فحص الجودة، والمعالجة المسبقة الآمنة، واستخراج الخصائص، "
+            "واختيار تقسيم مستقل، وضبط KNN وPNN، وإنشاء الرسوم وتقرير Word."
+        )
+        if st.button(
+            "إعداد وتشغيل التجربة الكاملة وإنتاج تقرير Word",
+            type="primary",
+            key=f"run_complete_workflow_{str(file_token)[:12]}",
+            use_container_width=True,
+        ):
             try:
-                processed = raw_frame.copy()
-                bandpass = (float(low_cut), float(high_cut)) if apply_bandpass else None
-                notch_hz = None if notch_choice == "بدون" else float(notch_choice.split()[0])
-                if apply_bandpass or notch_hz is not None:
-                    if filter_rate <= 0:
-                        raise ValueError("أدخل تردد أخذ العينات الحقيقي قبل تفعيل المرشح.")
-                    boundaries = [label_col, *segment_cols]
-                    order_col = "sample_index" if "sample_index" in processed.columns else None
-                    processed, filter_details = preprocess_emg(
-                        processed, channels, filter_rate, bandpass, notch_hz, boundaries, filter_order,
-                        order_col=order_col,
-                    )
-                    preprocessing_info.update(filter_details)
-                    preprocessing_info["filtering_enabled"] = True
-                else:
-                    preprocessing_info.update({
-                        "sampling_rate_hz": float(filter_rate) if filter_rate > 0 else None,
-                        "bandpass_hz": None,
-                        "notch_hz": None,
-                        "filtering_enabled": False,
-                    })
-                st.session_state["processed_raw"] = processed
+                workflow = run_complete_experiment(
+                    raw_frame=raw_frame,
+                    label_column=label_col,
+                    channel_columns=channels,
+                    boundary_columns=segment_cols,
+                    group_candidates=list(dict.fromkeys([*segment_cols, *metadata_cols])),
+                    dataset_info=dataset_info,
+                    sampling_rate_hz=complete_sampling_rate if complete_sampling_rate > 0 else None,
+                    seed=17,
+                    selected_features=complete_feature_set,
+                    window_duration_ms=float(complete_window_ms),
+                    overlap_percent=int(complete_overlap),
+                    apply_bandpass=bool(complete_apply_bandpass),
+                    notch_hz=complete_notch_hz,
+                    filter_order=int(complete_filter_order),
+                    pnn_prior=complete_pnn_prior,
+                )
+                figures = build_figures(
+                    workflow["processed_raw"],
+                    workflow["features"],
+                    workflow["label_column"],
+                    workflow["model_feature_columns"],
+                    workflow["experiment"],
+                    workflow["channels"],
+                    workflow["preprocessing"].get("sampling_rate_hz") or 0.0,
+                )
+                report_payload = make_report_payload(
+                    workflow["dataset"],
+                    workflow["preprocessing"],
+                    workflow["split_counts"],
+                    workflow["split_strategy"],
+                    workflow["model_feature_columns"],
+                    17,
+                    workflow["experiment"],
+                )
+                report_payload.update({
+                    "quality_report": workflow["quality_report"],
+                    "cleaning_log": workflow["cleaning_log"],
+                    "split_class_counts": workflow["split_class_counts"],
+                    "experiment_design": workflow["experiment_design"],
+                    "processing_notes": workflow["processing_notes"],
+                    "feature_summary": workflow["feature_summary"],
+                    "workflow_mode": "complete automatic workflow",
+                })
+
+                preprocessing_info.update(workflow["preprocessing"])
+                dataset_info.update(workflow["dataset"])
+                st.session_state["processed_raw"] = workflow["processed_raw"]
                 st.session_state["processing_token"] = file_token
                 st.session_state["preprocessing_meta"] = dict(preprocessing_info)
-                st.success("تم تجهيز نسخة التحليل. الإشارة الأصلية لم تُعدّل في الملف المرفوع.")
-            except Exception as exc:
-                st.error(f"تعذرت المعالجة: {exc}")
-
-        active_raw = st.session_state.get("processed_raw", raw_frame)
-        sample_rate = preprocessing_info.get("sampling_rate_hz") or 0.0
-        if channels:
-            plot_channel = st.selectbox("قناة المعاينة", channels)
-            values = pd.to_numeric(active_raw[plot_channel], errors="coerce").dropna().to_numpy(float)
-            if len(values):
-                limit = min(len(values), 6000)
-                x = np.arange(limit) / sample_rate if sample_rate else np.arange(limit)
-                fig, ax = plt.subplots(figsize=(12, 3))
-                ax.plot(x, values[:limit], linewidth=.7)
-                ax.set_xlabel("Time (s)" if sample_rate else "Sample index")
-                ax.set_ylabel("Amplitude")
-                ax.set_title(f"Signal preview — {plot_channel}")
-                st.pyplot(fig, use_container_width=True)
-                plt.close(fig)
-
-        st.subheader("استخراج الخصائص")
-        window = st.number_input("طول النافذة بالعينات", min_value=16, max_value=20000, value=200, step=16)
-        overlap = st.slider("تداخل النوافذ (%)", 0, 90, 50, 5)
-        selected_features = st.multiselect(
-            "الخصائص الزمنية",
-            ["MAV", "RMS", "WL", "STD", "MAD", "IEMG", "VAR", "ZC", "SSC"],
-            default=["MAV", "RMS", "WL", "STD"],
-        )
-        zc_threshold = st.number_input("عتبة ZC وSSC بوحدة الإشارة", min_value=0.0, value=.01, step=.01)
-        extraction_config_token = (
-            processing_config_token, int(window), int(overlap), tuple(selected_features), float(zc_threshold)
-        )
-        if st.session_state.get("extraction_config_token") != extraction_config_token:
-            for key in ("saved_features", "saved_experiment", "saved_cross_subject_experiment",
-                        "saved_figures", "saved_report_payload"):
-                st.session_state.pop(key, None)
-            st.session_state["extraction_config_token"] = extraction_config_token
-        processing_required = apply_bandpass or notch_choice != "بدون"
-        processing_ready = st.session_state.get("processing_token") == file_token
-        if processing_required and not processing_ready:
-            st.warning("فعّل المعالجة أولًا بزر تطبيق إعدادات المعالجة قبل استخراج الخصائص.")
-        if st.button("استخراج خصائص النوافذ", type="primary", disabled=processing_required and not processing_ready):
-            try:
-                active = st.session_state.get("processed_raw", raw_frame).copy()
-                step = max(1, int(round(window * (1 - overlap/100))))
-                order_col = "sample_index" if "sample_index" in active.columns else None
-                extracted = extract_features(
-                    active, label_col, channels, segment_cols,
-                    int(window), step, selected_features, float(zc_threshold),
-                    order_col=order_col,
-                )
-                st.session_state["saved_features"] = extracted
-                st.session_state["features_label"] = label_col
-                st.session_state["features_split_groups"] = list(split_groups)
+                st.session_state["cleaning_log"] = workflow["cleaning_log"]
+                st.session_state["saved_features"] = workflow["features"]
+                st.session_state["features_label"] = workflow["label_column"]
+                st.session_state["features_split_groups"] = workflow["split_groups"]
                 st.session_state["features_metadata_cols"] = list(metadata_cols)
                 st.session_state["features_source_name"] = dataset_info.get("name")
-                preprocessing_info.update({
-                    "window_samples": int(window),
-                    "overlap_percent": int(overlap),
-                    "selected_features": list(selected_features),
-                    "zc_ssc_threshold": float(zc_threshold),
-                })
-                st.session_state["preprocessing_meta"] = dict(preprocessing_info)
-                dataset_info["feature_rows"] = int(len(extracted))
-                dataset_info["classes"] = sorted(extracted[label_col].astype(str).unique().tolist())
-                st.success(f"تم استخراج {len(extracted):,} نافذة و{len(selected_features)} خصائص لكل قناة.")
+                st.session_state["saved_experiment"] = workflow["experiment"]
+                st.session_state["saved_figures"] = figures
+                st.session_state["saved_report_payload"] = report_payload
+                st.session_state["complete_workflow_run"] = workflow
+                st.session_state.pop("complete_workflow_error", None)
+                st.session_state["complete_workflow_token"] = complete_workflow_key
+                st.success(
+                    f"اكتملت التجربة: {len(workflow['features']):,} نافذة، "
+                    f"{len(workflow['experiment']['classes'])} فئات، "
+                    f"{len(figures)} رسوم علمية. أصبح تقرير Word جاهزًا للتنزيل أدناه."
+                )
+                for note in workflow["processing_notes"]:
+                    st.caption(note)
             except Exception as exc:
-                st.error(f"فشل استخراج الخصائص: {exc}")
+                st.session_state.pop("complete_workflow_token", None)
+                st.session_state["complete_workflow_error"] = str(exc)
+                st.error(f"تعذر إكمال المسار التلقائي: {exc}")
+
+        if st.session_state.get("complete_workflow_error"):
+            st.warning(st.session_state["complete_workflow_error"])
+
+        if st.session_state.get("complete_workflow_token") != complete_workflow_key:
+            with st.expander("إعدادات المرشحات — اختيارية"):
+                apply_bandpass = st.checkbox("تطبيق Band-pass filter")
+                filter_rate = st.number_input(
+                    "تردد أخذ العينات الحقيقي (Hz)",
+                    min_value=0.0, value=float(preprocessing_info.get("sampling_rate_hz") or 0.0), step=10.0,
+                    help="لا تفعّل المرشحات قبل إدخال تردد أخذ العينات الصحيح من وصف قاعدة البيانات أو جهاز التسجيل.",
+                )
+                default_low_cut = min(20.0, max(0.5, filter_rate * 0.05)) if filter_rate > 0 else 20.0
+                default_high_cut = min(450.0, filter_rate * 0.45) if filter_rate > 0 else 450.0
+                low_cut = st.number_input("الحد الأدنى للمرشح (Hz)", min_value=0.1, value=float(default_low_cut), step=1.0)
+                high_cut = st.number_input("الحد الأعلى للمرشح (Hz)", min_value=0.2, value=float(default_high_cut), step=5.0)
+                notch_choice = st.selectbox("Notch filter", ["بدون", "50 Hz", "60 Hz"])
+                filter_order = st.slider("رتبة Butterworth", 1, 8, 4)
+            processing_config_token = (file_token, label_col, subject_variable, tuple(excluded_labels),
+                                       tuple(channels), tuple(segment_cols), tuple(metadata_cols),
+                                       apply_bandpass, filter_rate, low_cut, high_cut, notch_choice, filter_order)
+            if st.session_state.get("processing_config_token") != processing_config_token:
+                for key in ("processed_raw", "saved_features", "saved_experiment",
+                            "saved_cross_subject_experiment", "saved_figures",
+                            "saved_report_payload", "preprocessing_meta", "processing_token",
+                            "extraction_config_token"):
+                    st.session_state.pop(key, None)
+                preprocessing_info.update({
+                    "sampling_rate_hz": None, "bandpass_hz": None, "notch_hz": None,
+                    "filtering_enabled": False,
+                })
+                st.session_state["processing_config_token"] = processing_config_token
+            if st.button("تطبيق إعدادات المعالجة وتجهيز الإشارة", type="primary"):
+                try:
+                    processed = raw_frame.copy()
+                    bandpass = (float(low_cut), float(high_cut)) if apply_bandpass else None
+                    notch_hz = None if notch_choice == "بدون" else float(notch_choice.split()[0])
+                    if apply_bandpass or notch_hz is not None:
+                        if filter_rate <= 0:
+                            raise ValueError("أدخل تردد أخذ العينات الحقيقي قبل تفعيل المرشح.")
+                        boundaries = [label_col, *segment_cols]
+                        order_col = "sample_index" if "sample_index" in processed.columns else None
+                        processed, filter_details = preprocess_emg(
+                            processed, channels, filter_rate, bandpass, notch_hz, boundaries, filter_order,
+                            order_col=order_col,
+                        )
+                        preprocessing_info.update(filter_details)
+                        preprocessing_info["filtering_enabled"] = True
+                    else:
+                        preprocessing_info.update({
+                            "sampling_rate_hz": float(filter_rate) if filter_rate > 0 else None,
+                            "bandpass_hz": None,
+                            "notch_hz": None,
+                            "filtering_enabled": False,
+                        })
+                    st.session_state["processed_raw"] = processed
+                    st.session_state["processing_token"] = file_token
+                    st.session_state["preprocessing_meta"] = dict(preprocessing_info)
+                    st.success("تم تجهيز نسخة التحليل. الإشارة الأصلية لم تُعدّل في الملف المرفوع.")
+                except Exception as exc:
+                    st.error(f"تعذرت المعالجة: {exc}")
+
+            active_raw = st.session_state.get("processed_raw", raw_frame)
+            sample_rate = preprocessing_info.get("sampling_rate_hz") or 0.0
+            if channels:
+                plot_channel = st.selectbox("قناة المعاينة", channels)
+                values = pd.to_numeric(active_raw[plot_channel], errors="coerce").dropna().to_numpy(float)
+                if len(values):
+                    limit = min(len(values), 6000)
+                    x = np.arange(limit) / sample_rate if sample_rate else np.arange(limit)
+                    fig, ax = plt.subplots(figsize=(12, 3))
+                    ax.plot(x, values[:limit], linewidth=.7)
+                    ax.set_xlabel("Time (s)" if sample_rate else "Sample index")
+                    ax.set_ylabel("Amplitude")
+                    ax.set_title(f"Signal preview — {plot_channel}")
+                    st.pyplot(fig, use_container_width=True)
+                    plt.close(fig)
+
+            st.subheader("استخراج الخصائص")
+            window = st.number_input("طول النافذة بالعينات", min_value=16, max_value=20000, value=200, step=16)
+            overlap = st.slider("تداخل النوافذ (%)", 0, 90, 50, 5)
+            selected_features = st.multiselect(
+                "الخصائص الزمنية",
+                ["MAV", "RMS", "WL", "STD", "MAD", "IEMG", "VAR", "ZC", "SSC"],
+                default=["MAV", "RMS", "WL", "STD"],
+            )
+            zc_threshold = st.number_input("عتبة ZC وSSC بوحدة الإشارة", min_value=0.0, value=.01, step=.01)
+            extraction_config_token = (
+                processing_config_token, int(window), int(overlap), tuple(selected_features), float(zc_threshold)
+            )
+            if st.session_state.get("extraction_config_token") != extraction_config_token:
+                for key in ("saved_features", "saved_experiment", "saved_cross_subject_experiment",
+                            "saved_figures", "saved_report_payload"):
+                    st.session_state.pop(key, None)
+                st.session_state["extraction_config_token"] = extraction_config_token
+            processing_required = apply_bandpass or notch_choice != "بدون"
+            processing_ready = st.session_state.get("processing_token") == file_token
+            if processing_required and not processing_ready:
+                st.warning("فعّل المعالجة أولًا بزر تطبيق إعدادات المعالجة قبل استخراج الخصائص.")
+            if st.button("استخراج خصائص النوافذ", type="primary", disabled=processing_required and not processing_ready):
+                try:
+                    active = st.session_state.get("processed_raw", raw_frame).copy()
+                    step = max(1, int(round(window * (1 - overlap/100))))
+                    order_col = "sample_index" if "sample_index" in active.columns else None
+                    extracted = extract_features(
+                        active, label_col, channels, segment_cols,
+                        int(window), step, selected_features, float(zc_threshold),
+                        order_col=order_col,
+                    )
+                    st.session_state["saved_features"] = extracted
+                    st.session_state["features_label"] = label_col
+                    st.session_state["features_split_groups"] = list(split_groups)
+                    st.session_state["features_metadata_cols"] = list(metadata_cols)
+                    st.session_state["features_source_name"] = dataset_info.get("name")
+                    preprocessing_info.update({
+                        "window_samples": int(window),
+                        "overlap_percent": int(overlap),
+                        "selected_features": list(selected_features),
+                        "zc_ssc_threshold": float(zc_threshold),
+                    })
+                    st.session_state["preprocessing_meta"] = dict(preprocessing_info)
+                    dataset_info["feature_rows"] = int(len(extracted))
+                    dataset_info["classes"] = sorted(extracted[label_col].astype(str).unique().tolist())
+                    st.success(f"تم استخراج {len(extracted):,} نافذة و{len(selected_features)} خصائص لكل قناة.")
+                except Exception as exc:
+                    st.error(f"فشل استخراج الخصائص: {exc}")
+
 
     feature_frame = st.session_state.get("saved_features", feature_frame)
     if feature_frame is not None and label_col is not None:
@@ -1941,6 +2133,36 @@ if feature_frame is not None:
                         figure_zip.getvalue(),
                         "semg_scientific_figures.zip",
                         "application/zip",
+                    )
+                    experiment_package = io.BytesIO()
+                    with zipfile.ZipFile(experiment_package, "w", zipfile.ZIP_DEFLATED) as archive:
+                        archive.writestr("report/sEMG_thesis_report_bilingual.docx", docx_report)
+                        archive.writestr("report/sEMG_thesis_report_bilingual.pdf", pdf_report)
+                        archive.writestr(
+                            "data/feature_windows.csv",
+                            st.session_state["saved_features"].to_csv(index=False).encode("utf-8-sig"),
+                        )
+                        archive.writestr(
+                            "results/final_test_predictions.csv",
+                            result["predictions"].to_csv(index=False).encode("utf-8-sig"),
+                        )
+                        archive.writestr(
+                            "results/validation_tuning.csv",
+                            result["tuning"].to_csv(index=False).encode("utf-8-sig"),
+                        )
+                        archive.writestr(
+                            "provenance/experiment_provenance.json",
+                            json.dumps(json_summary, ensure_ascii=False, indent=2).encode("utf-8"),
+                        )
+                        for figure in figures:
+                            archive.writestr(f"figures/{figure['name']}.png", figure["png"])
+                    st.download_button(
+                        "تنزيل حزمة التجربة الكاملة — Word + الرسوم + البيانات + النتائج",
+                        experiment_package.getvalue(),
+                        "sEMG_complete_experiment_package.zip",
+                        "application/zip",
+                        type="primary",
+                        use_container_width=True,
                     )
                 except Exception as exc:
                     st.error(f"تعذر إنشاء ملفات التقرير: {exc}")
