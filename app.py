@@ -640,7 +640,7 @@ if raw_frame is not None:
         overlap = st.slider("تداخل النوافذ (%)", 0, 90, 50, 5)
         selected_features = st.multiselect(
             "الخصائص الزمنية",
-            ["MAV", "RMS", "WL", "STD", "IEMG", "VAR", "ZC", "SSC"],
+            ["MAV", "RMS", "WL", "STD", "MAD", "IEMG", "VAR", "ZC", "SSC"],
             default=["MAV", "RMS", "WL", "STD"],
         )
         zc_threshold = st.number_input("عتبة ZC وSSC بوحدة الإشارة", min_value=0.0, value=.01, step=.01)
