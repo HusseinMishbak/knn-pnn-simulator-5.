@@ -11,6 +11,7 @@ from signal_processing import preprocess_emg
 from experiments import run_experiment
 from advanced_evaluation import run_cross_subject_evaluation
 from reporting import build_thesis_reports
+from archive_io import parse_recording_filename, read_csv_zip_archive, clean_raw_emg_dataframe
 
 
 class CoreTests(unittest.TestCase):
@@ -441,6 +442,107 @@ class CoreTests(unittest.TestCase):
                 "subject_id", ["recording_id"], validation_size=.2,
                 auto_tune=True, seed=51,
             )
+
+
+    def _make_zip(self, members):
+        import zipfile
+        buffer = io.BytesIO()
+        with zipfile.ZipFile(buffer, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+            for name, payload in members.items():
+                archive.writestr(name, payload)
+        return buffer.getvalue()
+
+    def test_parse_recording_filename_supports_wrist_flexion(self):
+        parsed = parse_recording_filename(
+            "P2_G3_Fist_With_Wrist_Flexion_R16.csv"
+        )
+        self.assertEqual(parsed["subject_id"], "P2")
+        self.assertEqual(parsed["gesture_code"], "G3")
+        self.assertEqual(parsed["gesture_label"], "Fist With Wrist Flexion")
+        self.assertEqual(parsed["recording_id"], "R16")
+
+    def test_zip_reader_merges_csv_and_infers_metadata_without_losing_recordings(self):
+        csv1 = (
+            "Time (ms),Channel 1,Channel 2,Channel 3\n"
+            "1,0.1,0.2,0.3\n"
+            "2,0.2,0.3,0.4\n"
+            "3,0.3,0.4,0.5\n"
+        )
+        csv2 = (
+            "Time (ms),Channel 1,Channel 2,Channel 3\n"
+            "1,1.1,1.2,1.3\n"
+            "2,1.2,1.3,1.4\n"
+            "3,1.3,1.4,1.5\n"
+        )
+        zip_bytes = self._make_zip({
+            "P1_G1_Resting_R01.csv": csv1,
+            "P2_G2_Fist_R16.csv": csv2,
+            "__MACOSX/._P1_G1_Resting_R01.csv": "metadata",
+            ".DS_Store": "metadata",
+        })
+        frame, audit, manifest = read_csv_zip_archive(zip_bytes)
+        self.assertEqual(len(frame), 6)
+        self.assertEqual(set(frame["subject_id"]), {"P1", "P2"})
+        self.assertEqual(set(frame["gesture_label"]), {"Resting", "Fist"})
+        self.assertEqual(set(frame["recording_id"]), {"R01", "R16"})
+        self.assertEqual(frame.groupby("archive_member").size().to_dict(), {
+            "P1_G1_Resting_R01.csv": 3,
+            "P2_G2_Fist_R16.csv": 3,
+        })
+        self.assertEqual(manifest["csv_files"], 2)
+        self.assertEqual(len(audit), 2)
+        self.assertIn("فواصل زمنية/عينات غير منتظمة", audit.columns)
+
+    def test_zip_reader_rejects_mismatched_csv_schemas(self):
+        zip_bytes = self._make_zip({
+            "P1_G1_Resting_R01.csv": "Time (ms),Channel 1\n1,0.1\n2,0.2\n",
+            "P1_G2_Fist_R02.csv": "Time (ms),Channel 2\n1,0.1\n2,0.2\n",
+        })
+        with self.assertRaisesRegex(ValueError, "بنية الأعمدة غير متطابقة"):
+            read_csv_zip_archive(zip_bytes)
+
+    def test_zip_reader_rejects_path_traversal(self):
+        zip_bytes = self._make_zip({
+            "../outside.csv": "Time (ms),Channel 1\n1,0.1\n2,0.2\n",
+        })
+        with self.assertRaisesRegex(ValueError, "مسار ملف غير آمن"):
+            read_csv_zip_archive(zip_bytes)
+
+    def test_zip_reader_detects_filename_metadata_conflict(self):
+        zip_bytes = self._make_zip({
+            "P1_G1_Resting_R01.csv": (
+                "gesture_label,Time (ms),Channel 1\n"
+                "Fist,1,0.1\nFist,2,0.2\n"
+            ),
+        })
+        with self.assertRaisesRegex(ValueError, "لا تتطابق مع اسم الملف"):
+            read_csv_zip_archive(zip_bytes)
+
+    def test_cleaning_creates_copy_and_reports_changes(self):
+        original = pd.DataFrame({
+            "subject_id": ["P1", "P1", "P1", "P1"],
+            "recording_id": ["R01"] * 4,
+            "gesture_label": ["Resting"] * 4,
+            "sample_index": [0, 1, 1, 3],
+            "ch1": ["0.1", "bad", "bad", "inf"],
+            "ch2": [0.2, 0.3, 0.3, 0.4],
+        })
+        cleaned, audit = clean_raw_emg_dataframe(
+            original,
+            "gesture_label",
+            ["ch1", "ch2"],
+            boundary_cols=["subject_id", "recording_id"],
+            remove_exact_duplicates=True,
+            remove_invalid_rows=True,
+        )
+        self.assertEqual(len(original), 4)
+        self.assertEqual(original.loc[1, "ch1"], "bad")
+        self.assertEqual(audit["rows_before"], 4)
+        self.assertEqual(audit["rows_removed_exact_duplicates"], 1)
+        self.assertGreaterEqual(audit["rows_removed_for_missing_critical_fields"], 1)
+        self.assertFalse(audit["imputation_performed"])
+        self.assertFalse(audit["original_frame_modified"])
+        self.assertTrue(pd.api.types.is_numeric_dtype(cleaned["ch1"]))
 
 
 if __name__ == "__main__":
