@@ -4,6 +4,7 @@ import numpy as np
 import pandas as pd
 
 from complete_workflow import run_complete_experiment
+from reporting import build_thesis_reports
 
 
 class CompleteExperimentWorkflowTests(unittest.TestCase):
@@ -78,6 +79,32 @@ class CompleteExperimentWorkflowTests(unittest.TestCase):
             set(result["split_class_counts"]["test"]),
             {"Resting", "Fist"},
         )
+        payload = {
+            "dataset": result["dataset"],
+            "preprocessing": result["preprocessing"],
+            "split": {
+                "strategy": result["split_strategy"],
+                **result["split_counts"],
+            },
+            "features": result["model_feature_columns"],
+            "seed": 17,
+            "parameters": result["experiment"]["parameters"],
+            "validation_metrics": result["experiment"]["validation_metrics"],
+            "test_metrics": result["experiment"]["test_metrics"],
+            "per_class": result["experiment"]["per_class"],
+            "classes": result["experiment"]["classes"],
+            "confusion_matrices": result["experiment"]["confusion_matrices"],
+            "tuning": result["experiment"]["tuning"].to_dict(orient="records"),
+            "quality_report": result["quality_report"],
+            "cleaning_log": result["cleaning_log"],
+            "split_class_counts": result["split_class_counts"],
+            "experiment_design": result["experiment_design"],
+            "processing_notes": result["processing_notes"],
+        }
+        docx, pdf = build_thesis_reports(payload, [])
+        self.assertTrue(docx.startswith(b"PK"))
+        self.assertTrue(pdf.startswith(b"%PDF"))
+        self.assertGreater(len(docx), 1000)
 
     def test_blocks_grouped_data_with_too_few_independent_recordings(self):
         raw = self.make_raw(subjects=1, recordings_per_class=1)
