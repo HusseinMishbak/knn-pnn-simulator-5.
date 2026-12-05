@@ -641,6 +641,17 @@ elif mode == "ZIP — مجموعة ملفات CSV خام":
 
             st.markdown("**تقرير فحص الملفات**")
             st.dataframe(archive_audit, use_container_width=True, hide_index=True)
+            missing_metadata = [
+                column for column in ("subject_id", "gesture_label", "recording_id")
+                if column not in archive_frame.columns
+            ]
+            if missing_metadata:
+                st.warning(
+                    "لم يتمكن المختبر من تحديد بعض بيانات التعريف تلقائيًا: "
+                    + "، ".join(missing_metadata)
+                    + ". أضف هذه الأعمدة داخل ملفات CSV أو استخدم أسماء الملفات القياسية "
+                    "قبل إجراء تقييم يعتمد على المشاركين والتسجيلات."
+                )
             if archive_manifest.get("ignored_members"):
                 with st.expander("الملفات التي تم تجاهلها"):
                     st.write(archive_manifest["ignored_members"])
@@ -746,8 +757,8 @@ elif mode == "ZIP — مجموعة ملفات CSV خام":
                 ]
                 default_split_groups = (
                     ["subject_id"] if "subject_id" in split_options and zip_subjects >= 3
-                    else ["recording_id"] if "recording_id" in split_options and zip_recordings >= 3
                     else ["archive_member"] if "archive_member" in split_options and archive_manifest["csv_files"] >= 3
+                    else ["recording_id"] if "recording_id" in split_options and zip_recordings >= 3
                     else []
                 )
                 split_groups = st.multiselect(
