@@ -1,249 +1,341 @@
+from __future__ import annotations
+
 import io
+import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 import streamlit as st
-import matplotlib.pyplot as plt
-
-from sklearn.datasets import make_blobs
-from sklearn.model_selection import train_test_split
-from sklearn.preprocessing import StandardScaler, LabelEncoder
+from sklearn.metrics import accuracy_score, balanced_accuracy_score, confusion_matrix, f1_score, ConfusionMatrixDisplay
 from sklearn.neighbors import KNeighborsClassifier
-from sklearn.metrics import accuracy_score, f1_score, classification_report, confusion_matrix, ConfusionMatrixDisplay
+from sklearn.preprocessing import LabelEncoder, StandardScaler
 
-st.set_page_config(page_title="محاكي KNN وPNN", page_icon="🧪", layout="wide")
-st.title("محاكي مشروع KNN وPNN")
-st.caption("محاكاة تعليمية قابلة للتجربة. النتائج الاصطناعية لا تمثل نتائج sEMG الحقيقية.")
+from core import synthetic_data, pnn_predict, extract_features, split_data
 
-def pnn_predict(X_train, y_train, X_query, sigma, classes):
-    """Gaussian Parzen class-density PNN; average kernel score per class."""
-    preds = []
-    scores_all = []
-    for x in X_query:
-        scores = []
-        for cls in classes:
-            samples = X_train[y_train == cls]
-            d2 = np.sum((samples - x) ** 2, axis=1)
-            score = np.mean(np.exp(-d2 / (2.0 * sigma ** 2)))
-            scores.append(score)
-        scores = np.asarray(scores)
-        preds.append(classes[int(np.argmax(scores))])
-        scores_all.append(scores)
-    return np.asarray(preds), np.asarray(scores_all)
+st.set_page_config(page_title="مختبر KNN وPNN لإشارات sEMG", page_icon="🧪", layout="wide")
+st.markdown("""
+<style>
+html, body, [class*="css"], .stApp { direction: rtl; text-align: right; }
+[data-testid="stSidebar"] * { text-align: right; }
+[data-testid="stMetricValue"] { direction: ltr; text-align: right; }
+code, pre { direction: ltr; text-align: left; }
+.block-container { padding-top: 1.5rem; }
+</style>
+""", unsafe_allow_html=True)
 
-def make_synthetic(n_samples, n_classes, noise, random_state):
-    centers = []
-    for i in range(n_classes):
-        angle = 2*np.pi*i/n_classes
-        centers.append([2.4*np.cos(angle), 2.4*np.sin(angle)])
-    X, y = make_blobs(n_samples=n_samples, centers=np.array(centers),
-                      cluster_std=noise, random_state=random_state)
-    return pd.DataFrame({"feature_1": X[:,0], "feature_2": X[:,1], "label": y})
+st.title("🧪 مختبر التعرّف على إيماءات اليد باستخدام KNN وPNN")
+st.write("بيئة تعليمية لتجربة تصنيف إيماءات اليد باستخدام خصائص إشارات العضلات السطحية (sEMG).")
+st.warning("البيانات الافتراضية والملف التجريبي بيانات مصطنعة للتعلّم واختبار الواجهة فقط، وليست قياسات sEMG حقيقية.")
 
-def feature_extract_from_raw(df, label_col, subject_col=None, segment_col=None, window=200, step=100):
-    """Extract basic time-domain features from contiguous recording segments."""
-    excluded_cols = {label_col}
-    if subject_col:
-        excluded_cols.add(subject_col)
-    if segment_col:
-        excluded_cols.add(segment_col)
-    numeric_cols = [c for c in df.select_dtypes(include=np.number).columns if c not in excluded_cols]
-    if not numeric_cols:
-        raise ValueError("لم أجد أعمدة رقمية لقنوات sEMG.")
-    outputs = []
-    # Segment/session/trial ID is strongly recommended to prevent windows crossing repetitions.
-    group_cols = [label_col] + ([subject_col] if subject_col else []) + ([segment_col] if segment_col else [])
-    # Keep groups in source order; users should ensure each group represents a continuous recording.
-    for keys, group in df.groupby(group_cols, sort=False, dropna=False):
-        vals = group[numeric_cols].to_numpy(dtype=float)
-        if len(vals) < window:
-            continue
-        if not isinstance(keys, tuple):
-            keys = (keys,)
-        labels = dict(zip(group_cols, keys))
-        for start in range(0, len(vals)-window+1, step):
-            seg = vals[start:start+window]
-            feats = {}
-            for j, col in enumerate(numeric_cols):
-                x = seg[:,j]
-                feats[f"{col}_MAV"] = np.mean(np.abs(x))
-                feats[f"{col}_RMS"] = np.sqrt(np.mean(x*x))
-                feats[f"{col}_WL"] = np.sum(np.abs(np.diff(x)))
-                feats[f"{col}_STD"] = np.std(x)
-            feats.update(labels)
-            feats["window_start"] = start
-            outputs.append(feats)
-    if not outputs:
-        raise ValueError("لم يتم إنشاء نوافذ. قلّل طول النافذة أو تحقق من عدد العينات.")
-    return pd.DataFrame(outputs)
+def csv_bytes(df):
+    return df.to_csv(index=False).encode("utf-8-sig")
+
+def metrics(y, pred):
+    return {
+        "Accuracy": accuracy_score(y, pred),
+        "Macro-F1": f1_score(y, pred, average="macro", zero_division=0),
+        "Balanced accuracy": balanced_accuracy_score(y, pred),
+    }
+
+def show_matrices(y, knn, pnn, names, title):
+    fig, axes = plt.subplots(1, 2, figsize=(10, 4))
+    for ax, pred, name in [(axes[0], knn, "KNN"), (axes[1], pnn, "PNN")]:
+        cm = confusion_matrix(y, pred, labels=np.arange(len(names)))
+        ConfusionMatrixDisplay(cm, display_labels=names).plot(
+            ax=ax, colorbar=False, cmap="Blues", values_format="d"
+        )
+        ax.set_title(name)
+        ax.set_xlabel("Predicted")
+        ax.set_ylabel("Actual")
+        ax.tick_params(axis="x", labelrotation=35)
+    fig.tight_layout()
+    st.pyplot(fig, use_container_width=True)
+    plt.close(fig)
 
 with st.sidebar:
-    st.header("إعدادات المحاكاة")
-    mode = st.radio("مصدر البيانات", ["بيانات اصطناعية للتجربة", "ملف CSV بخصائص جاهزة", "ملف CSV بإشارات sEMG خام"])
-    st.markdown("---")
-    st.subheader("إعدادات النماذج")
-    k = st.slider("قيمة K في KNN", 1, 25, 5)
-    sigma = st.slider("معامل sigma في PNN", 0.05, 3.0, 0.65, 0.05)
-    test_size = st.slider("نسبة الاختبار", 0.10, 0.40, 0.25, 0.05)
-    random_state = st.number_input("رقم عشوائي ثابت لإعادة التجربة", 0, 99999, 17)
+    st.header("مصدر البيانات")
+    mode = st.radio("اختر طريقة الإدخال", [
+        "بيانات افتراضية للتعلّم",
+        "CSV بخصائص جاهزة",
+        "CSV بإشارات sEMG خام",
+    ])
+    st.divider()
+    st.header("تقسيم البيانات")
+    test_size = st.slider("نسبة الاختبار النهائي", .10, .35, .20, .05)
+    val_size = st.slider("نسبة التحقق", .10, .35, .20, .05)
+    seed = int(st.number_input("رقم عشوائي لإعادة التجربة", 0, 999999, 17))
+    if test_size + val_size >= .70:
+        st.error("اجعل مجموع نسبتي التحقق والاختبار أقل من 70%.")
+    st.caption("يُستخدم التدريب لتعلّم النماذج والتقييس، والتحقق لضبط المعلمات، والاختبار للتقييم النهائي.")
+    st.divider()
+    st.header("معلمات التصنيف")
+    k = st.slider("عدد الجيران K في KNN", 1, 31, 5)
+    sigma = st.slider("عرض نواة Gaussian (σ) في PNN", .05, 4.0, .70, .05)
+    prior = st.selectbox("الاحتمال القبلي للفئات في PNN", ["متساوية", "حسب تكرار الفئة"])
 
-data = None
+frame = None
 label_col = None
-subject_col = None
-if mode == "بيانات اصطناعية للتجربة":
-    col1, col2, col3 = st.columns(3)
-    with col1:
-        n_samples = st.slider("عدد العينات", 120, 2000, 600, 60)
-    with col2:
-        n_classes = st.slider("عدد الفئات/الإيماءات", 2, 8, 3)
-    with col3:
-        noise = st.slider("تداخل الفئات (الضوضاء)", 0.25, 2.0, 0.8, 0.05)
-    data = make_synthetic(n_samples, n_classes, noise, int(random_state))
+split_groups = []
+metadata_cols = []
+source = mode
+
+if mode == "بيانات افتراضية للتعلّم":
+    a, b, c = st.columns(3)
+    with a:
+        n = st.slider("عدد العينات الافتراضية", 120, 2400, 600, 60)
+    with b:
+        classes = st.slider("عدد الإيماءات", 2, 8, 3)
+    with c:
+        noise = st.slider("تداخل الفئات/الضوضاء", .2, 2.0, .75, .05)
+    frame = synthetic_data(n, classes, noise, seed)
     label_col = "label"
-    st.info("هذه بيانات افتراضية من ميزتين؛ استخدمها لفهم البرنامج فقط، لا لكتابة نتائج المشروع النهائي.")
-elif mode == "ملف CSV بخصائص جاهزة":
-    uploaded = st.file_uploader("ارفع CSV: كل صف عينة، أعمدة الخصائص رقمية، وعمود واحد للفئة", type=["csv"])
-    if uploaded:
-        data = pd.read_csv(uploaded)
-        label_col = st.selectbox("اختر عمود الفئة/الإيماءة", data.columns.tolist())
-        subject_options = ["لا يوجد"] + [c for c in data.columns if c != label_col]
-        subject_choice = st.selectbox("عمود الشخص (اختياري للفصل حسب الأشخاص)", subject_options)
-        subject_col = None if subject_choice == "لا يوجد" else subject_choice
-else:
-    uploaded = st.file_uploader("ارفع CSV بإشارات خام: صف لكل عينة زمنية، أعمدة للقنوات، وعمود للإيماءة", type=["csv"])
-    if uploaded:
-        raw = pd.read_csv(uploaded)
-        label_col = st.selectbox("عمود تسمية الإيماءة", raw.columns.tolist())
-        subject_options = ["لا يوجد"] + [c for c in raw.columns if c != label_col]
-        subject_choice = st.selectbox("عمود الشخص (اختياري)", subject_options)
-        subject_col = None if subject_choice == "لا يوجد" else subject_choice
-        segment_options = ["لا يوجد"] + [c for c in raw.columns if c not in [label_col, subject_col]]
-        segment_choice = st.selectbox("عمود التسجيل/التكرار/المقطع (مهم لمنع دمج تسجيلات منفصلة)", segment_options)
-        segment_col = None if segment_choice == "لا يوجد" else segment_choice
-        window = st.number_input("طول النافذة (عدد العينات)", min_value=16, max_value=5000, value=200, step=16)
-        overlap_pct = st.slider("تداخل النوافذ (%)", 0, 90, 50, 5)
-        step = max(1, int(window * (1-overlap_pct/100)))
+    split_choice = st.selectbox("طريقة الفصل", ["عشوائي طبقي على مستوى العينات", "فصل حسب الشخص الافتراضي"])
+    if split_choice == "فصل حسب الشخص الافتراضي":
+        split_groups = ["subject_id"]
+    st.info("الميزات الثلاث في هذا الوضع افتراضية، والغرض منها توضيح الخوارزميتين.")
+
+elif mode == "CSV بخصائص جاهزة":
+    upload = st.file_uploader("ارفع CSV: كل صف نافذة/عينة، والخصائص في أعمدة رقمية", type=["csv"])
+    if upload is not None:
         try:
-            data = feature_extract_from_raw(raw, label_col, subject_col, segment_col, int(window), step)
-            label_col = label_col
-            st.success(f"تم استخراج {len(data)} نافذة.")
-        except Exception as e:
-            st.error(str(e))
-
-if data is not None and label_col:
-    st.subheader("معاينة البيانات")
-    st.dataframe(data.head(10), use_container_width=True)
-    st.write(f"عدد الصفوف: {len(data)} | عدد الفئات: {data[label_col].nunique()}")
-
-    excluded = [label_col, "window_start"]
-    if subject_col and subject_col in data.columns:
-        excluded.append(subject_col)
-    feature_cols = [c for c in data.select_dtypes(include=np.number).columns if c not in excluded]
-    if len(feature_cols) < 1:
-        st.error("يجب أن يحتوي CSV على عمود رقمي واحد على الأقل للخصائص.")
-        st.stop()
-
-    # For subject-independent evaluation, hold out whole subjects when selected.
-    if subject_col and st.checkbox("اختبار على أشخاص غير موجودين في التدريب (Subject-independent)", value=True):
-        subjects = data[subject_col].dropna().unique()
-        if len(subjects) < 2:
-            st.error("يلزم وجود شخصين على الأقل لتنفيذ فصل الأشخاص.")
-            st.stop()
-        rng = np.random.default_rng(int(random_state))
-        shuffled = rng.permutation(subjects)
-        n_test_subjects = max(1, int(round(len(subjects)*test_size)))
-        test_subjects = set(shuffled[:n_test_subjects])
-        test_mask = data[subject_col].isin(test_subjects)
-        train_df, test_df = data.loc[~test_mask], data.loc[test_mask]
-        if train_df.empty or test_df.empty:
-            st.error("تقسيم الأشخاص أنتج مجموعة تدريب أو اختبار فارغة.")
-            st.stop()
-        X_train = train_df[feature_cols].to_numpy(float)
-        X_test = test_df[feature_cols].to_numpy(float)
-        y_train_raw = train_df[label_col].to_numpy()
-        y_test_raw = test_df[label_col].to_numpy()
-    else:
-        X = data[feature_cols].to_numpy(float)
-        y = data[label_col].to_numpy()
-        try:
-            X_train, X_test, y_train_raw, y_test_raw = train_test_split(
-                X, y, test_size=test_size, random_state=int(random_state), stratify=y
+            frame = pd.read_csv(upload)
+            if frame.empty:
+                raise ValueError("الملف لا يحتوي صفوفًا.")
+            label_col = st.selectbox("عمود الفئة/الإيماءة", frame.columns.tolist())
+            candidates = [c for c in frame.columns if c != label_col]
+            suggested = [c for c in candidates if any(x in c.lower() for x in
+                         ["subject", "participant", "person", "record", "session", "trial", "segment"])]
+            split_groups = st.multiselect(
+                "أعمدة الفصل المستقل (اختياري)",
+                candidates, default=suggested[:1],
+                help="اختر subject/person للتعميم على أشخاص جدد، أو recording/trial لاختبار تسجيلات مستقلة.",
             )
-        except ValueError as e:
-            st.error(f"تعذر التقسيم الطبقي: {e}")
-            st.stop()
+            metadata_cols = split_groups
+        except Exception as exc:
+            st.error(f"تعذر قراءة الملف: {exc}")
+            frame = None
 
-    encoder = LabelEncoder()
-    y_train = encoder.fit_transform(y_train_raw.astype(str))
-    # Drop test labels absent from training; flag the limitation.
-    known = np.isin(y_test_raw.astype(str), encoder.classes_)
-    if not known.all():
-        st.warning("بعض فئات الاختبار غير موجودة في التدريب؛ ستُستبعد من حساب المقاييس.")
-        X_test = X_test[known]
-        y_test_raw = y_test_raw[known]
-    y_test = encoder.transform(y_test_raw.astype(str))
-    if len(np.unique(y_train)) < 2 or len(y_test) == 0:
-        st.error("لا توجد فئات كافية في التدريب أو الاختبار.")
-        st.stop()
-
-    scaler = StandardScaler().fit(X_train)
-    Xtr = scaler.transform(X_train)
-    Xte = scaler.transform(X_test)
-
-    k_eff = min(int(k), len(Xtr))
-    knn = KNeighborsClassifier(n_neighbors=k_eff)
-    knn.fit(Xtr, y_train)
-    pred_knn = knn.predict(Xte)
-    pred_pnn, _ = pnn_predict(Xtr, y_train, Xte, float(sigma), np.unique(y_train))
-
-    knn_acc = accuracy_score(y_test, pred_knn)
-    pnn_acc = accuracy_score(y_test, pred_pnn)
-    knn_f1 = f1_score(y_test, pred_knn, average="macro", zero_division=0)
-    pnn_f1 = f1_score(y_test, pred_pnn, average="macro", zero_division=0)
-
-    st.subheader("النتائج")
-    m1, m2, m3, m4 = st.columns(4)
-    m1.metric("KNN Accuracy", f"{knn_acc:.3%}")
-    m2.metric("PNN Accuracy", f"{pnn_acc:.3%}")
-    m3.metric("KNN Macro-F1", f"{knn_f1:.3%}")
-    m4.metric("PNN Macro-F1", f"{pnn_f1:.3%}")
-
-    labels = np.arange(len(encoder.classes_))
-    fig, axes = plt.subplots(1, 2, figsize=(10, 4))
-    ConfusionMatrixDisplay(confusion_matrix(y_test, pred_knn, labels=labels),
-                          display_labels=encoder.classes_).plot(ax=axes[0], colorbar=False, values_format="d")
-    axes[0].set_title("KNN - Confusion Matrix")
-    ConfusionMatrixDisplay(confusion_matrix(y_test, pred_pnn, labels=labels),
-                          display_labels=encoder.classes_).plot(ax=axes[1], colorbar=False, values_format="d")
-    axes[1].set_title("PNN - Confusion Matrix")
-    fig.tight_layout()
-    st.pyplot(fig)
-
-    report = pd.DataFrame({
-        "Model": ["KNN", "PNN"],
-        "Accuracy": [knn_acc, pnn_acc],
-        "Macro-F1": [knn_f1, pnn_f1],
-        "Parameters": [f"K={k_eff}", f"sigma={sigma}"]
-    })
-    st.dataframe(report, use_container_width=True)
-    st.download_button("تحميل جدول النتائج CSV", report.to_csv(index=False).encode("utf-8-sig"),
-                      file_name="knn_pnn_results.csv", mime="text/csv")
-
-    st.subheader("تصدير ملخص التجربة")
-    summary = f"""KNN and PNN experiment summary
-Data mode: {mode}
-Samples total: {len(data)}
-Features: {', '.join(feature_cols)}
-Classes: {', '.join(map(str, encoder.classes_))}
-Train samples: {len(X_train)}
-Test samples: {len(X_test)}
-KNN: K={k_eff}, Accuracy={knn_acc:.4f}, Macro-F1={knn_f1:.4f}
-PNN: sigma={sigma}, Accuracy={pnn_acc:.4f}, Macro-F1={pnn_f1:.4f}
-Note: If synthetic mode was used, these are not real sEMG project results.
-"""
-    st.download_button("تحميل ملخص TXT", summary.encode("utf-8"),
-                      file_name="experiment_summary.txt", mime="text/plain")
 else:
-    st.warning("اختر مصدر البيانات أو ارفع ملف CSV لبدء المحاكاة.")
+    upload = st.file_uploader(
+        "ارفع CSV للإشارات الخام: صف لكل عينة زمنية وعمود لكل قناة sEMG", type=["csv"]
+    )
+    if upload is not None:
+        try:
+            raw = pd.read_csv(upload)
+            label_col = st.selectbox("عمود اسم الإيماءة", raw.columns.tolist(), key="raw_label")
+            identifiers = [c for c in raw.columns if c != label_col]
+            default_ids = [c for c in identifiers if any(x in c.lower() for x in
+                           ["subject", "participant", "person", "record", "session", "trial", "segment"])]
+            extract_groups = st.multiselect(
+                "معرّفات الشخص/التسجيل/التكرار لحماية حدود التسجيل",
+                identifiers, default=default_ids,
+                key="raw_extract_groups",
+            )
+            split_groups = st.multiselect(
+                "أعمدة الفصل بين التدريب والتحقق والاختبار",
+                extract_groups,
+                default=[c for c in extract_groups if any(x in c.lower() for x in
+                         ["subject", "participant", "person"])][:1],
+                key="raw_split_groups",
+                help="اختر subject لاختبار أشخاص لم يظهروا في التدريب. تبقى معرّفات التسجيل مستخدمة لمنع عبور حدود النوافذ.",
+            )
+            channels = st.multiselect(
+                "قنوات sEMG الرقمية",
+                [c for c in raw.select_dtypes(include=np.number).columns if c not in extract_groups],
+                default=[c for c in raw.select_dtypes(include=np.number).columns if c not in extract_groups],
+                key="raw_channels",
+            )
+            with st.expander("إعدادات استخراج الخصائص", expanded=True):
+                x1, x2 = st.columns(2)
+                with x1:
+                    window = st.number_input("طول النافذة بالعينات", 16, 10000, 200, 16)
+                with x2:
+                    overlap = st.slider("تداخل النوافذ (%)", 0, 90, 50, 5)
+                selected = st.multiselect(
+                    "الخصائص الزمنية",
+                    ["MAV", "RMS", "WL", "STD", "IEMG", "VAR", "ZC", "SSC"],
+                    default=["MAV", "RMS", "WL", "STD"],
+                )
+                threshold = st.number_input("عتبة ZC وSSC بوحدة الإشارة", min_value=0.0, value=.01, step=.01)
+            if not extract_groups:
+                st.warning("حدد معرّف تسجيل/تكرار كي لا تعبر النوافذ بين تسجيلات منفصلة. تأكد أيضًا من ترتيب الصفوف زمنيًا.")
+            if st.button("استخراج الخصائص", type="primary"):
+                try:
+                    step = max(1, int(round(window * (1-overlap/100))))
+                    extracted = extract_features(
+                        raw, label_col, channels, extract_groups, int(window), step,
+                        selected, float(threshold),
+                    )
+                    st.session_state["extracted_features"] = extracted
+                    st.session_state["extracted_label"] = label_col
+                    st.session_state["extracted_split_groups"] = list(split_groups)
+                    st.session_state["extracted_metadata"] = list(extract_groups)
+                    st.success(f"اكتمل استخراج الخصائص: {len(extracted)} نافذة.")
+                except Exception as exc:
+                    st.error(f"تعذر استخراج الخصائص: {exc}")
+            if "extracted_features" in st.session_state:
+                frame = st.session_state["extracted_features"]
+                label_col = st.session_state["extracted_label"]
+                split_groups = st.session_state["extracted_split_groups"]
+                metadata_cols = st.session_state["extracted_metadata"]
+        except Exception as exc:
+            st.error(f"تعذر قراءة الملف: {exc}")
+            frame = None
 
-st.markdown("---")
-st.markdown("**تنبيه منهجي:** إذا كان الهدف التعميم على أشخاص جدد، استخدم فصل الأشخاص لا تقسيم النوافذ عشوائيًا. لا تسمح بتداخل نوافذ التدريب والاختبار من التسجيل نفسه، ولا تضبط K أو sigma باستخدام مجموعة الاختبار.")
+if frame is None or label_col is None:
+    st.subheader("كيف تستخدم المختبر؟")
+    st.markdown(
+        "1. ابدأ بالبيانات الافتراضية لاستكشاف تأثير K وσ.
+"
+        "2. ارفع CSV بخصائص جاهزة، أو CSV بالإشارات الخام.
+"
+        "3. اختر معرّف الشخص أو التسجيل عند توفره لمنع تسرب النوافذ.
+"
+        "4. استخدم مجموعة التحقق لاختيار المعلمات، ثم اضغط زر الاختبار النهائي مرة واحدة."
+    )
+    st.stop()
+
+st.subheader("معاينة البيانات")
+st.dataframe(frame.head(10), use_container_width=True)
+c1, c2, c3 = st.columns(3)
+c1.metric("عدد الصفوف", f"{len(frame):,}")
+c2.metric("عدد الفئات", str(frame[label_col].nunique()))
+c3.metric("أعمدة الفصل", str(len(split_groups)))
+
+exclude = [label_col, "window_start", *split_groups, *metadata_cols]
+features = [c for c in frame.select_dtypes(include=np.number).columns if c not in exclude]
+if not features:
+    st.error("لم يتم العثور على خصائص رقمية. راجع ملف البيانات واختيارات الأعمدة.")
+    st.stop()
+
+if split_groups:
+    st.info("سيتم إبقاء كل شخص/تسجيل محدد في قسم واحد فقط (تدريب أو تحقق أو اختبار).")
+else:
+    st.warning("تقسيم طبقي على مستوى الصفوف. عند استخدام نوافذ متداخلة، اختر عمود الشخص أو التسجيل لتجنّب تسرب المعلومات.")
+
+try:
+    train_df, val_df, test_df = split_data(
+        frame, features, label_col, split_groups,
+        float(test_size), float(val_size), seed,
+    )
+except Exception as exc:
+    st.error(f"تعذر تقسيم البيانات: {exc}")
+    st.stop()
+
+total = len(train_df) + len(val_df) + len(test_df)
+st.subheader("توزيع البيانات")
+st.dataframe(pd.DataFrame({
+    "المجموعة": ["التدريب", "التحقق", "الاختبار النهائي"],
+    "عدد الصفوف": [len(train_df), len(val_df), len(test_df)],
+    "النسبة": [len(train_df)/total, len(val_df)/total, len(test_df)/total],
+}), use_container_width=True)
+if total < len(frame):
+    st.caption(f"تم استبعاد {len(frame)-total} صفوف تحتوي قيمًا ناقصة أو غير صالحة.")
+
+try:
+    encoder = LabelEncoder()
+    y_train = encoder.fit_transform(train_df[label_col].astype(str))
+    y_val = encoder.transform(val_df[label_col].astype(str))
+    scaler = StandardScaler()
+    X_train = scaler.fit_transform(train_df[features].to_numpy(float))
+    X_val = scaler.transform(val_df[features].to_numpy(float))
+    k_eff = min(k, len(X_train))
+    knn = KNeighborsClassifier(n_neighbors=k_eff, weights="uniform")
+    knn.fit(X_train, y_train)
+    pred_knn_val = knn.predict(X_val)
+    pred_pnn_val, prob_pnn_val = pnn_predict(
+        X_train, y_train, X_val, sigma, np.arange(len(encoder.classes_)), prior
+    )
+except Exception as exc:
+    st.error(f"تعذر تدريب النماذج: {exc}")
+    st.stop()
+
+names = encoder.classes_
+m_knn = metrics(y_val, pred_knn_val)
+m_pnn = metrics(y_val, pred_pnn_val)
+st.divider()
+st.subheader("نتائج مجموعة التحقق — اضبط المعلمات هنا")
+st.caption("مجموعة التحقق مخصصة لاختيار K وσ. لا تستخدم مجموعة الاختبار لهذا الغرض.")
+st.dataframe(pd.DataFrame([
+    {"النموذج": "KNN", **m_knn, "المعلمات": f"K={k_eff}"},
+    {"النموذج": "PNN", **m_pnn, "المعلمات": f"σ={sigma:.2f}؛ prior={prior}"},
+]), use_container_width=True)
+m1, m2, m3, m4 = st.columns(4)
+m1.metric("KNN Accuracy", f"{m_knn['Accuracy']:.2%}")
+m2.metric("PNN Accuracy", f"{m_pnn['Accuracy']:.2%}")
+m3.metric("KNN Macro-F1", f"{m_knn['Macro-F1']:.2%}")
+m4.metric("PNN Macro-F1", f"{m_pnn['Macro-F1']:.2%}")
+show_matrices(y_val, pred_knn_val, pred_pnn_val, names, "Validation")
+
+validation_predictions = pd.DataFrame({
+    "الفئة_الحقيقية": names[y_val],
+    "تنبؤ_KNN": names[pred_knn_val],
+    "تنبؤ_PNN": names[pred_pnn_val],
+    "ثقة_PNN": np.max(prob_pnn_val, axis=1),
+})
+st.download_button(
+    "تنزيل تنبؤات التحقق CSV", csv_bytes(validation_predictions),
+    "validation_predictions.csv", "text/csv",
+)
+
+st.divider()
+st.subheader("الاختبار النهائي")
+st.write("بعد تثبيت K وσ بالاعتماد على Validation، شغّل اختبارًا نهائيًا على بيانات لم تُستخدم في اختيار المعلمات.")
+if st.button("اعتماد المعلمات وإجراء الاختبار النهائي", type="primary"):
+    y_test = encoder.transform(test_df[label_col].astype(str))
+    X_test = scaler.transform(test_df[features].to_numpy(float))
+    pred_knn_test = knn.predict(X_test)
+    pred_pnn_test, prob_pnn_test = pnn_predict(
+        X_train, y_train, X_test, sigma, np.arange(len(names)), prior
+    )
+    tm_knn = metrics(y_test, pred_knn_test)
+    tm_pnn = metrics(y_test, pred_pnn_test)
+    st.success("تم تقييم النموذج على مجموعة الاختبار النهائية.")
+    st.write(f"المعلمات المستخدمة: K={k_eff}، σ={sigma:.2f}، prior={prior}")
+    st.dataframe(pd.DataFrame([
+        {"النموذج": "KNN", **tm_knn},
+        {"النموذج": "PNN", **tm_pnn},
+    ]), use_container_width=True)
+    show_matrices(y_test, pred_knn_test, pred_pnn_test, names, "Final Test")
+    final_predictions = pd.DataFrame({
+        "الفئة_الحقيقية": names[y_test],
+        "تنبؤ_KNN": names[pred_knn_test],
+        "تنبؤ_PNN": names[pred_pnn_test],
+        "ثقة_PNN": np.max(prob_pnn_test, axis=1),
+    })
+    st.download_button(
+        "تنزيل تنبؤات الاختبار CSV", csv_bytes(final_predictions),
+        "final_test_predictions.csv", "text/csv",
+    )
+    report = (
+        "ملخص تجربة KNN وPNN\n"
+        f"المصدر: {source}\nعدد العينات المستخدمة: {total}\n"
+        f"الخصائص: {', '.join(features)}\nالفئات: {', '.join(names)}\n"
+        f"مجموعات الفصل: {', '.join(split_groups) if split_groups else 'تقسيم طبقي على مستوى الصفوف'}\n"
+        f"KNN: K={k_eff}, Accuracy={tm_knn['Accuracy']:.5f}, Macro-F1={tm_knn['Macro-F1']:.5f}\n"
+        f"PNN: sigma={sigma:.3f}, prior={prior}, Accuracy={tm_pnn['Accuracy']:.5f}, Macro-F1={tm_pnn['Macro-F1']:.5f}\n"
+        "تنبيه: لا تضبط المعلمات باستخدام مجموعة الاختبار. البيانات الافتراضية ليست قياسات حقيقية.\n"
+    )
+    st.download_button("تنزيل ملخص التجربة TXT", report.encode("utf-8"), "experiment_summary.txt", "text/plain")
+
+with st.expander("شرح مختصر للخصائص الزمنية"):
+    st.markdown(
+        "- **MAV:** متوسط القيمة المطلقة للإشارة.\n"
+        "- **RMS:** الجذر التربيعي لمتوسط مربعات الإشارة.\n"
+        "- **WL:** مجموع الفروق المطلقة بين العينات المتتالية.\n"
+        "- **STD:** الانحراف المعياري.\n"
+        "- **IEMG:** مجموع القيم المطلقة.\n"
+        "- **VAR:** التباين.\n"
+        "- **ZC:** عدد عبور الصفر وفق عتبة.\n"
+        "- **SSC:** عدد تغيّر اتجاه الميل وفق عتبة."
+    )
+with st.expander("المنهجية والحدود"):
+    st.markdown(
+        "1. KNN يعتمد تصويت أقرب K عينات بعد تقييس الخصائص.\n"
+        "2. PNN يستخدم نواة Gaussian/Parzen؛ وتتحكم σ في عرض النواة.\n"
+        "3. يتعلم StandardScaler من التدريب فقط، ثم يطبق على التحقق والاختبار.\n"
+        "4. لا يطبق هذا الإصدار Band-pass أو Notch filtering أو إزالة artifacts تلقائيًا.\n"
+        "5. يجب ترتيب الإشارات زمنيًا واختيار معرّف مستقل لكل تسجيل حتى لا تتجاوز النوافذ حدوده.\n"
+        "6. اختر K وσ باستخدام Validation فقط. لا تعاود ضبطهما بناءً على Test.\n"
+        "7. البيانات الافتراضية وملف العينة لا تصلح نتائجها للاستنتاجات العلمية عن sEMG."
+    )
+st.caption("محاكي تعليمي — راجع README_AR.md لتعليمات إعداد البيانات والاستخدام العلمي.")
