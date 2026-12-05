@@ -6,7 +6,10 @@ import pandas as pd
 from scipy.io import savemat
 
 from core import synthetic_data, pnn_predict, extract_features, split_data
-from data_io import load_mat_variables, orient_signal_matrix, build_emg_frame
+from data_io import (
+    load_mat_variables, orient_signal_matrix, build_emg_frame,
+    build_emg_frame_with_file_label,
+)
 from signal_processing import preprocess_emg
 from experiments import run_experiment
 from advanced_evaluation import run_cross_subject_evaluation
@@ -104,6 +107,29 @@ class CoreTests(unittest.TestCase):
         self.assertEqual(frame.shape, (120, 19))
         self.assertEqual(channels[0], "ch_01")
         self.assertEqual(set(frame["restimulus"]), {"1", "2", "3"})
+
+
+    def test_mat_file_level_label_is_explicit_and_preserves_recording_boundaries(self):
+        buffer = io.BytesIO()
+        signal = np.arange(60, dtype=float).reshape(20, 3)
+        repetitions = np.repeat([1, 2], 10)
+        savemat(buffer, {"cyl_ch1": signal, "repetition": repetitions})
+        variables = load_mat_variables(buffer.getvalue())
+
+        frame, channels = build_emg_frame_with_file_label(
+            variables, "cyl_ch1", "Fist", ["repetition"], [0, 2]
+        )
+
+        self.assertEqual(frame.shape, (20, 5))
+        self.assertEqual(channels, ["ch_01", "ch_03"])
+        self.assertEqual(set(frame["gesture_label"]), {"Fist"})
+        self.assertEqual(frame["sample_index"].tolist(), list(range(20)))
+        self.assertEqual(frame["repetition"].tolist(), repetitions.tolist())
+
+    def test_mat_file_level_label_rejects_blank_label(self):
+        variables = {"emg": np.ones((20, 2))}
+        with self.assertRaisesRegex(ValueError, "تسمية الحركة"):
+            build_emg_frame_with_file_label(variables, "emg", "  ")
 
     def test_mat_loader_rejects_unlabelled_signal_alignment(self):
         buffer = io.BytesIO()
