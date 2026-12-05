@@ -1,7 +1,15 @@
+import io
 import unittest
+
 import numpy as np
 import pandas as pd
+from scipy.io import savemat
+
 from core import synthetic_data, pnn_predict, extract_features, split_data
+from data_io import load_mat_variables, orient_signal_matrix, build_emg_frame
+from signal_processing import preprocess_emg
+from experiments import run_experiment
+from reporting import build_thesis_reports
 
 
 class CoreTests(unittest.TestCase):
@@ -22,6 +30,19 @@ class CoreTests(unittest.TestCase):
         self.assertEqual(len(frame), 4)
         self.assertEqual(set(frame.recording), {"r1", "r2"})
 
+    def test_noncontiguous_repeated_label_is_not_merged(self):
+        rows = []
+        for label, offset in [("open", 0), ("close", 10), ("open", 20)]:
+            for i in range(16):
+                rows.append({"label": label, "recording": "same_recording", "ch1": np.sin(i/3)+offset})
+        extracted = extract_features(
+            pd.DataFrame(rows), "label", ["ch1"], ["recording"],
+            16, 16, ["MAV", "RMS"]
+        )
+        self.assertEqual(len(extracted), 3)
+        self.assertEqual(extracted["label"].tolist(), ["open", "close", "open"])
+        self.assertEqual(extracted["window_start"].tolist(), [0, 16, 32])
+
     def test_group_split_no_subject_overlap(self):
         df = synthetic_data(600, 3, .7, 9)
         tr, va, te = split_data(df, ["MAV_demo", "RMS_demo", "WL_demo"], "label",
@@ -37,6 +58,112 @@ class CoreTests(unittest.TestCase):
         tr, va, te = split_data(df, ["MAV_demo", "RMS_demo", "WL_demo"], "label",
                                 test_size=.2, validation_size=.2, seed=4)
         self.assertEqual(len(tr)+len(va)+len(te), len(df))
+
+    def test_mat_variable_reader_and_orientation(self):
+        buffer = io.BytesIO()
+        signal = np.arange(16*120, dtype=float).reshape(16, 120)
+        labels = np.tile([1, 2, 3], 40).reshape(-1, 1)
+        repetitions = np.repeat(np.arange(1, 7), 20)
+        savemat(buffer, {"emg": signal, "restimulus": labels, "repetition": repetitions})
+        variables = load_mat_variables(buffer.getvalue())
+        oriented = orient_signal_matrix(variables["emg"])
+        self.assertEqual(oriented.shape, (120, 16))
+        frame, channels = build_emg_frame(
+            variables, "emg", "restimulus", ["repetition"], list(range(16))
+        )
+        self.assertEqual(frame.shape, (120, 18))
+        self.assertEqual(channels[0], "ch_01")
+        self.assertEqual(set(frame["restimulus"]), {"1", "2", "3"})
+
+    def test_mat_loader_rejects_unlabelled_signal_alignment(self):
+        buffer = io.BytesIO()
+        savemat(buffer, {"emg": np.ones((100, 8)), "label": np.ones(90)})
+        variables = load_mat_variables(buffer.getvalue())
+        with self.assertRaises(ValueError):
+            build_emg_frame(variables, "emg", "label")
+
+    def test_preprocessing_preserves_length_and_finiteness(self):
+        fs = 1000.0
+        t = np.arange(1200) / fs
+        frame = pd.DataFrame({
+            "label": ["move"] * 600 + ["rest"] * 600,
+            "recording": ["r1"] * 600 + ["r2"] * 600,
+            "ch1": np.sin(2*np.pi*10*t) + .5*np.sin(2*np.pi*100*t),
+        }, index=np.arange(1200) + 10)
+        filtered, meta = preprocess_emg(
+            frame, ["ch1"], fs, bandpass=(20, 200), boundary_cols=["label", "recording"]
+        )
+        self.assertEqual(len(filtered), len(frame))
+        self.assertTrue(np.isfinite(filtered["ch1"]).all())
+        self.assertEqual(meta["segments_processed"], 2)
+
+    def test_preprocessing_rejects_invalid_nyquist(self):
+        frame = pd.DataFrame({"ch1": np.sin(np.arange(100)), "label": ["a"]*100})
+        with self.assertRaises(ValueError):
+            preprocess_emg(frame, ["ch1"], 100.0, bandpass=(20, 60))
+
+    def test_experiment_tunes_on_validation_and_tests_on_holdout(self):
+        df = synthetic_data(450, 3, .75, 12)
+        tr, va, te = split_data(
+            df, ["MAV_demo", "RMS_demo", "WL_demo"], "label",
+            test_size=.2, validation_size=.2, seed=12
+        )
+        result = run_experiment(
+            tr, va, te, ["MAV_demo", "RMS_demo", "WL_demo"], "label",
+            auto_tune=True, seed=12
+        )
+        self.assertEqual(set(result["test_metrics"]), {"KNN", "PNN"})
+        self.assertEqual(len(result["predictions"]), len(te))
+        for model in ("KNN", "PNN"):
+            for metric in ("Accuracy", "Macro-F1", "Balanced accuracy"):
+                value = result["test_metrics"][model][metric]
+                self.assertTrue(np.isfinite(value))
+                self.assertGreaterEqual(value, 0.0)
+                self.assertLessEqual(value, 1.0)
+        self.assertIn("validation_macro_f1", result["tuning"].columns)
+
+    def test_report_requires_final_test_results(self):
+        with self.assertRaises(ValueError):
+            build_thesis_reports({"test_metrics": {}}, [])
+
+    def test_bilingual_thesis_report_exports_docx_and_pdf(self):
+        payload = {
+            "title_en": "sEMG report",
+            "title_ar": "تقرير sEMG",
+            "generated_at": "2026-12-05T00:00:00+00:00",
+            "dataset": {
+                "name": "measured-data.csv",
+                "kind": "Custom raw EMG CSV",
+                "sha256": "abc123",
+                "raw_samples": 1000,
+                "feature_rows": 100,
+                "channels": ["ch_01"],
+                "classes": ["open", "close"],
+                "is_synthetic": False,
+            },
+            "preprocessing": {
+                "sampling_rate_hz": 1000,
+                "bandpass_hz": [20, 450],
+                "notch_hz": 50,
+                "window_samples": 200,
+                "overlap_percent": 50,
+            },
+            "split": {"strategy": "subject-independent", "train": 60, "validation": 20, "test": 20},
+            "features": ["ch_01_MAV", "ch_01_RMS"],
+            "seed": 17,
+            "parameters": {"knn_k": 5, "pnn_sigma": .7, "pnn_prior": "متساوية"},
+            "test_metrics": {
+                "KNN": {"Accuracy": .8, "Macro-F1": .78, "Balanced accuracy": .8},
+                "PNN": {"Accuracy": .75, "Macro-F1": .74, "Balanced accuracy": .75},
+            },
+            "per_class": {},
+            "software_versions": {"python": "3.11"},
+        }
+        docx_bytes, pdf_bytes = build_thesis_reports(payload, [])
+        self.assertTrue(docx_bytes.startswith(b"PK"))
+        self.assertTrue(pdf_bytes.startswith(b"%PDF"))
+        self.assertGreater(len(docx_bytes), 1000)
+        self.assertGreater(len(pdf_bytes), 1000)
 
 
 if __name__ == "__main__":
