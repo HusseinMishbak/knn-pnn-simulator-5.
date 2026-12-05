@@ -165,8 +165,17 @@ def split_data(df, features, label, groups=(), test_size=.2, validation_size=.2,
         except ValueError as exc:
             raise ValueError("العينات قليلة أو غير متوازنة للتقسيم الطبقي: " + str(exc))
     else:
-        gframe = clean[list(groups)].astype(str).fillna("<NA>")
-        group_ids = gframe.agg("¦".join, axis=1).to_numpy()
+        person_cols = [
+            c for c in groups
+            if any(token in str(c).lower() for token in ("subject", "participant", "person"))
+        ]
+        if person_cols:
+            # When a person identifier is present, keep the entire person in one
+            # partition even if additional recording/trial columns were selected.
+            group_frame = clean[[person_cols[0]]].astype(str).fillna("<NA>")
+        else:
+            group_frame = clean[list(groups)].astype(str).fillna("<NA>")
+        group_ids = group_frame.iloc[:, 0].to_numpy() if group_frame.shape[1] == 1 else group_frame.agg("¦".join, axis=1).to_numpy()
         if len(np.unique(group_ids)) < 3:
             raise ValueError("التقسيم بحسب المجموعات يتطلب ثلاث مجموعات مستقلة على الأقل.")
         found = None
