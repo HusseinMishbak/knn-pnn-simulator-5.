@@ -81,7 +81,7 @@ def extract_features(raw, label_col, channel_cols, boundary_cols=(), window=200,
                      selected=("MAV", "RMS", "WL", "STD"), threshold=0.01,
                      order_col=None):
     """Extract time-domain features without crossing label or recording boundaries."""
-    allowed = {"MAV", "RMS", "WL", "STD", "IEMG", "VAR", "ZC", "SSC"}
+    allowed = {"MAV", "RMS", "WL", "STD", "MAD", "IEMG", "VAR", "ZC", "SSC"}
     if not channel_cols or window < 2 or step < 1 or not selected or set(selected)-allowed:
         raise ValueError("تحقق من القنوات وطول النافذة والخصائص المختارة.")
     required = [label_col, *boundary_cols, *channel_cols]
@@ -128,13 +128,15 @@ def extract_features(raw, label_col, channel_cols, boundary_cols=(), window=200,
                     row[f"{channel}_WL"] = float(np.sum(np.abs(dx)))
                 if "STD" in selected:
                     row[f"{channel}_STD"] = float(np.std(x))
+                if "MAD" in selected:
+                    row[f"{channel}_MAD"] = float(np.mean(np.abs(x - np.mean(x))))
                 if "IEMG" in selected:
                     row[f"{channel}_IEMG"] = float(np.sum(ax))
                 if "VAR" in selected:
                     row[f"{channel}_VAR"] = float(np.var(x))
                 if "ZC" in selected:
                     row[f"{channel}_ZC"] = int(np.sum((x[:-1]*x[1:] < 0) &
-                        (np.maximum(ax[:-1], ax[1:]) >= threshold)))
+                        (np.abs(dx) >= threshold)))
                 if "SSC" in selected:
                     row[f"{channel}_SSC"] = int(np.sum((dx[:-1]*dx[1:] < 0) &
                         (np.minimum(np.abs(dx[:-1]), np.abs(dx[1:])) >= threshold)))
