@@ -657,6 +657,7 @@ if mode in ("NinaPro / MATLAB MAT", "بيانات EMG خاصة / MATLAB MAT"):
                         use_container_width=True,
                         disabled=["رقم التسجيل", "اسم الملف", "مصدر الاكتشاف"],
                         key=f"mat_gesture_mapping_{upload_token[:12]}_{signal_name}",
+                        num_rows="fixed",
                         column_config={
                             "فئة الحركة": st.column_config.TextColumn(
                                 "فئة الحركة",
@@ -665,7 +666,7 @@ if mode in ("NinaPro / MATLAB MAT", "بيانات EMG خاصة / MATLAB MAT"):
                         },
                     )
                     manual_labels = {
-                        int(row["رقم التسجيل"]) - 1: str(row["فئة الحركة"]).strip()
+                        int(row["رقم التسجيل"]) - 1: (str(row["فئة الحركة"]).strip() if pd.notna(row["فئة الحركة"]) else "")
                         for _, row in mapping_df.iterrows()
                     }
                     labels_complete = (
