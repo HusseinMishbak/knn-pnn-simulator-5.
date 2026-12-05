@@ -169,7 +169,7 @@ def split_data(df, features, label, groups=(), test_size=.2, validation_size=.2,
     else:
         person_cols = [
             c for c in groups
-            if any(token in str(c).lower() for token in ("subject", "participant", "person"))
+            if any(token in str(c).lower() for token in ("subject", "subj", "participant", "person"))
         ]
         if person_cols:
             # When a person identifier is present, keep the entire person in one
