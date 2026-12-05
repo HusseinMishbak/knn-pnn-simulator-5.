@@ -635,7 +635,7 @@ elif mode == "CSV بإشارات EMG خام":
             )
             if channels:
                 raw_frame = raw.copy()
-                raw_frame[label_col] = raw_frame[label_col].astype(str)
+                raw_frame[label_col] = raw_frame[label_col].astype("string").str.strip()
                 dataset_info = {
                     "name": upload.name,
                     "kind": "Custom raw EMG CSV",
@@ -975,7 +975,7 @@ if raw_frame is not None:
             except Exception as audit_exc:
                 st.warning(f"تعذر إنشاء تقرير الجودة: {audit_exc}")
 
-        raw_frame[label_col] = raw_frame[label_col].astype(str)
+        raw_frame[label_col] = raw_frame[label_col].astype("string").str.strip()
         all_labels = sorted(raw_frame[label_col].dropna().unique().tolist())
         excluded_labels = st.multiselect("فئات لا تريد إدراجها في التدريب (اختياري)", all_labels, default=[])
         if excluded_labels:
