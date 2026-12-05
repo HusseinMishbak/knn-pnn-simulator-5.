@@ -127,13 +127,13 @@ def extract_features(raw, label_col, channel_cols, boundary_cols=(), window=200,
                 if "WL" in selected:
                     row[f"{channel}_WL"] = float(np.sum(np.abs(dx)))
                 if "STD" in selected:
-                    row[f"{channel}_STD"] = float(np.std(x))
+                    row[f"{channel}_STD"] = float(np.std(x, ddof=1))
                 if "MAD" in selected:
                     row[f"{channel}_MAD"] = float(np.mean(np.abs(x - np.mean(x))))
                 if "IEMG" in selected:
                     row[f"{channel}_IEMG"] = float(np.sum(ax))
                 if "VAR" in selected:
-                    row[f"{channel}_VAR"] = float(np.var(x))
+                    row[f"{channel}_VAR"] = float(np.var(x, ddof=1))
                 if "ZC" in selected:
                     row[f"{channel}_ZC"] = int(np.sum((x[:-1]*x[1:] < 0) &
                         (np.abs(dx) >= threshold)))
