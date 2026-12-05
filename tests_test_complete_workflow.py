@@ -42,6 +42,7 @@ class CompleteExperimentWorkflowTests(unittest.TestCase):
 
     def test_runs_end_to_end_and_keeps_subjects_disjoint(self):
         raw = self.make_raw()
+        raw["subject_id"] = raw["subject_id"].str.replace("S", "", regex=False).astype(int)
         result = run_complete_experiment(
             raw,
             "gesture_label",
@@ -108,6 +109,33 @@ class CompleteExperimentWorkflowTests(unittest.TestCase):
         self.assertTrue(docx.startswith(b"PK"))
         self.assertTrue(pdf.startswith(b"%PDF"))
         self.assertGreater(len(docx), 1000)
+
+
+    def test_custom_window_overlap_and_notch_settings_are_recorded_and_applied(self):
+        raw = self.make_raw()
+        result = run_complete_experiment(
+            raw,
+            "gesture_label",
+            ["ch_01", "ch_02"],
+            boundary_columns=["subject_id", "recording_id"],
+            group_candidates=["subject_id", "recording_id"],
+            sampling_rate_hz=1000.0,
+            window_duration_ms=100.0,
+            overlap_percent=25,
+            selected_features=["MAV", "RMS"],
+            apply_bandpass=False,
+            notch_hz=50.0,
+            filter_order=3,
+            pnn_prior="حسب تكرار الفئة",
+        )
+        self.assertEqual(result["preprocessing"]["window_samples"], 100)
+        self.assertEqual(result["preprocessing"]["step_samples"], 75)
+        self.assertEqual(result["preprocessing"]["overlap_percent"], 25)
+        self.assertIsNone(result["preprocessing"]["bandpass_hz"])
+        self.assertEqual(result["preprocessing"]["notch_hz"], 50.0)
+        self.assertEqual(result["preprocessing"]["filter_order"], 3)
+        self.assertEqual(result["experiment"]["parameters"]["pnn_prior"], "حسب تكرار الفئة")
+        self.assertTrue(all(name.endswith(("_MAV", "_RMS")) for name in result["model_feature_columns"]))
 
     def test_blocks_grouped_data_with_too_few_independent_recordings(self):
         raw = self.make_raw(subjects=1, recordings_per_class=1)
