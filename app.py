@@ -17,6 +17,7 @@ from core import extract_features, split_data, synthetic_data
 from data_io import aligned_vector_variables, build_emg_frame, load_mat_variables, orient_signal_matrix, sha256_bytes
 from experiments import run_experiment
 from advanced_evaluation import run_cross_subject_evaluation
+from data_sources import load_zip_csv_dataset, clean_raw_dataset, audit_raw_dataset
 from reporting import build_thesis_reports
 from signal_processing import preprocess_emg
 
@@ -27,40 +28,128 @@ st.set_page_config(
 )
 st.markdown("""
 <style>
-:root { --lab-ink:#12263A; --lab-muted:#63758A; --lab-primary:#087E8B; --lab-primary-dark:#06636D; --lab-border:#DCE5EC; --lab-surface:#FFFFFF; }
-html, body, [class*="css"], .stApp { direction:rtl; text-align:right; }
-.stApp { background:radial-gradient(circle at 8% 0%,rgba(8,126,139,.08),transparent 28rem),linear-gradient(180deg,#F5F8FB 0%,#FFFFFF 32rem); color:var(--lab-ink); }
-.block-container { padding-top:1.6rem; padding-bottom:3rem; max-width:1540px; }
-[data-testid="stSidebar"] { background:linear-gradient(180deg,#12263A 0%,#19384B 100%); }
-[data-testid="stSidebar"] * { text-align:right; color:#F2F7FA; }
-[data-testid="stSidebar"] [data-testid="stMarkdownContainer"] p,[data-testid="stSidebar"] label { color:#E5EEF4 !important; }
-[data-testid="stSidebar"] hr { border-color:rgba(255,255,255,.16); }
-h1,h2,h3,h4 { color:var(--lab-ink); letter-spacing:-.02em; }
-h1 { font-weight:800 !important; } h2,h3 { font-weight:750 !important; }
-p,li,label { line-height:1.65; }
-[data-testid="stMetric"] { background:var(--lab-surface); border:1px solid var(--lab-border); border-radius:15px; padding:14px 16px; box-shadow:0 5px 18px rgba(18,38,58,.045); }
-[data-testid="stMetricLabel"] { color:var(--lab-muted); font-weight:650; }
-[data-testid="stMetricValue"] { direction:ltr; text-align:right; color:var(--lab-ink); font-weight:800; }
-[data-testid="stMetricDelta"] { direction:ltr; }
-.stButton > button,.stDownloadButton > button { border-radius:11px; min-height:2.65rem; font-weight:700; border:1px solid #C9D8E2; transition:all .15s ease; }
-.stButton > button[kind="primary"] { background:linear-gradient(135deg,var(--lab-primary),var(--lab-primary-dark)); border:0; color:white; box-shadow:0 6px 16px rgba(8,126,139,.18); }
-.stButton > button:hover,.stDownloadButton > button:hover { border-color:var(--lab-primary); transform:translateY(-1px); }
-[data-testid="stDataFrame"],[data-testid="stTable"] { border:1px solid var(--lab-border); border-radius:13px; overflow:hidden; }
-[data-testid="stFileUploader"] { background:#FFFFFF; border:1px dashed #9CB5C4; border-radius:14px; padding:8px; }
-[data-testid="stExpander"] { background:rgba(255,255,255,.82); border:1px solid var(--lab-border); border-radius:13px; margin-bottom:8px; }
-[data-testid="stAlert"] { border-radius:12px; }
-code,pre { direction:ltr; text-align:left; }
-.hero-shell { position:relative; overflow:hidden; margin:.25rem 0 1.4rem; padding:1.7rem 2rem; border-radius:22px; color:#F5FBFF; text-align:right; background:linear-gradient(118deg,#10283D 0%,#15536A 58%,#087E8B 100%); box-shadow:0 16px 38px rgba(18,55,75,.16); }
-.hero-shell:after { content:""; position:absolute; width:250px; height:250px; border-radius:50%; left:-55px; top:-110px; border:1px solid rgba(255,255,255,.16); box-shadow:0 0 0 28px rgba(255,255,255,.035),0 0 0 58px rgba(255,255,255,.025); }
-.hero-eyebrow { font-size:.73rem; font-weight:800; letter-spacing:.13em; color:#A9E3E4; }
-.hero-title { font-size:clamp(1.65rem,3.2vw,2.55rem); line-height:1.25; font-weight:850; margin:.55rem 0; }
-.hero-title span { color:#8AE0DB; direction:ltr; display:inline-block; }
-.hero-copy { color:#DDEBF1; max-width:880px; line-height:1.8; font-size:.98rem; }
-.hero-tags { display:flex; gap:.5rem; flex-wrap:wrap; margin-top:1rem; }
-.hero-tags span { border:1px solid rgba(255,255,255,.22); background:rgba(255,255,255,.09); color:#F5FBFF; border-radius:99px; padding:.3rem .7rem; font-size:.78rem; }
-.section-kicker { color:var(--lab-primary); font-size:.76rem; font-weight:850; letter-spacing:.08em; margin:1.2rem 0 .25rem; text-transform:uppercase; }
-[data-testid="stCaptionContainer"] { color:var(--lab-muted); }
-@media(max-width:700px) { .block-container{padding-top:.8rem;} .hero-shell{padding:1.25rem 1.15rem;border-radius:17px;} [data-testid="stMetric"]{padding:10px 11px;} }
+:root {
+  --research-ink: #1F2937;
+  --research-muted: #64748B;
+  --research-line: #D9E0E7;
+  --research-paper: #FFFFFF;
+  --research-ground: #F4F6F8;
+  --research-accent: #235B73;
+  --research-accent-soft: #EAF1F5;
+}
+html, body, [class*="css"], .stApp { direction: rtl; text-align: right; }
+.stApp { background: var(--research-ground); color: var(--research-ink); }
+.block-container { max-width: 1480px; padding: 1.5rem 2rem 3rem; }
+[data-testid="stSidebar"] {
+  background: #FFFFFF;
+  border-left: 1px solid var(--research-line);
+}
+[data-testid="stSidebar"] * { text-align: right; color: var(--research-ink); }
+[data-testid="stSidebar"] [data-testid="stMarkdownContainer"] p,
+[data-testid="stSidebar"] label { color: #475569 !important; }
+[data-testid="stSidebar"] hr { border-color: var(--research-line); }
+h1, h2, h3, h4 { color: var(--research-ink); letter-spacing: -0.015em; }
+h1 { font-weight: 720 !important; font-size: 1.9rem !important; }
+h2 { font-weight: 700 !important; font-size: 1.4rem !important; }
+h3 { font-weight: 680 !important; font-size: 1.15rem !important; }
+p, li, label { line-height: 1.65; }
+[data-testid="stMetric"] {
+  background: var(--research-paper);
+  border: 1px solid var(--research-line);
+  border-radius: 7px;
+  padding: 13px 15px;
+  box-shadow: none;
+}
+[data-testid="stMetricLabel"] { color: var(--research-muted); font-weight: 600; }
+[data-testid="stMetricValue"] { direction: ltr; text-align: right; color: var(--research-ink); font-weight: 720; }
+[data-testid="stMetricDelta"] { direction: ltr; }
+.stButton > button, .stDownloadButton > button {
+  border-radius: 5px;
+  min-height: 2.45rem;
+  font-weight: 650;
+  border: 1px solid #CBD5DF;
+  box-shadow: none;
+  transition: background-color .12s ease, border-color .12s ease;
+}
+.stButton > button[kind="primary"] {
+  background: var(--research-accent);
+  color: #FFFFFF;
+  border: 1px solid var(--research-accent);
+  box-shadow: none;
+}
+.stButton > button[kind="primary"]:hover {
+  background: #19475B;
+  border-color: #19475B;
+}
+.stButton > button:hover, .stDownloadButton > button:hover {
+  border-color: var(--research-accent);
+  transform: none;
+}
+[data-testid="stDataFrame"], [data-testid="stTable"] {
+  border: 1px solid var(--research-line);
+  border-radius: 6px;
+  overflow: hidden;
+  background: #FFFFFF;
+}
+[data-testid="stFileUploader"] {
+  background: #FFFFFF;
+  border: 1px solid #C9D3DD;
+  border-radius: 6px;
+  padding: 8px;
+}
+[data-testid="stExpander"] {
+  background: #FFFFFF;
+  border: 1px solid var(--research-line);
+  border-radius: 6px;
+  margin-bottom: 8px;
+}
+[data-testid="stAlert"] { border-radius: 6px; }
+code, pre { direction: ltr; text-align: left; }
+.research-header {
+  background: #FFFFFF;
+  border: 1px solid var(--research-line);
+  border-top: 3px solid var(--research-accent);
+  border-radius: 6px;
+  padding: 1.35rem 1.6rem 1.25rem;
+  margin: .25rem 0 1.2rem;
+  box-shadow: none;
+}
+.research-eyebrow {
+  color: var(--research-muted);
+  font-size: .72rem;
+  font-weight: 700;
+  letter-spacing: .09em;
+  margin-bottom: .45rem;
+}
+.research-title {
+  color: var(--research-ink);
+  font-size: clamp(1.45rem, 2.7vw, 2rem);
+  line-height: 1.35;
+  font-weight: 760;
+  margin: 0 0 .45rem;
+}
+.research-subtitle {
+  color: #526174;
+  font-size: .94rem;
+  line-height: 1.75;
+  max-width: 950px;
+}
+.section-kicker {
+  color: var(--research-accent);
+  font-size: .72rem;
+  font-weight: 760;
+  letter-spacing: .075em;
+  margin: 1rem 0 .2rem;
+  text-transform: uppercase;
+}
+[data-testid="stCaptionContainer"] { color: var(--research-muted); }
+hr { border-color: var(--research-line); }
+@media (max-width: 700px) {
+  .block-container { padding: .8rem .75rem 2rem; }
+  .research-header { padding: 1rem; }
+  [data-testid="stMetric"] { padding: 10px 11px; }
+  h1 { font-size: 1.55rem !important; }
+}
 </style>
 """, unsafe_allow_html=True)
 
@@ -250,19 +339,16 @@ def make_report_payload(dataset, preprocessing, split_counts, split_strategy,
 
 
 st.markdown("""
-<section class="hero-shell">
-  <div class="hero-eyebrow">RESEARCH WORKSPACE · SIGNAL PROCESSING · MACHINE LEARNING</div>
-  <div class="hero-title">مختبر التحليل العلمي لإشارات <span>sEMG</span></div>
-  <div class="hero-copy">
-    بيئة بحثية متكاملة لفحص إشارات العضلات السطحية، واستخراج الخصائص،
-    ومقارنة KNN وPNN، وتوثيق التجارب وإنتاج تقارير قابلة لإعادة التنفيذ.
+<header class="research-header">
+  <div class="research-eyebrow">SURFACE ELECTROMYOGRAPHY · RESEARCH ANALYSIS ENVIRONMENT</div>
+  <div class="research-title">مختبر التحليل العلمي لإشارات العضلات السطحية <span dir="ltr">(sEMG)</span></div>
+  <div class="research-subtitle">
+    بيئة موحّدة لإدارة مصادر البيانات، ومراجعة جودة الإشارات، وتجهيزها، واستخراج الخصائص،
+    وتقييم نماذج التصنيف، وتوثيق الإجراءات والنتائج لأغراض البحث العلمي.
   </div>
-  <div class="hero-tags">
-    <span>Signal Quality</span><span>Feature Engineering</span>
-    <span>KNN · PNN</span><span>Cross-Subject Validation</span><span>Research Reports</span>
-  </div>
-</section>
+</header>
 """, unsafe_allow_html=True)
+
 with st.expander("مبادئ النزاهة العلمية وحدود المنصة", expanded=False):
     st.info(
         "لا تُعرض نتائج أو أعداد أو مراجع غير محسوبة من البيانات المرفوعة. "
@@ -278,6 +364,7 @@ with st.sidebar:
             "NinaPro / MATLAB MAT",
             "بيانات EMG خاصة / MATLAB MAT",
             "CSV بإشارات EMG خام",
+            "ملف مضغوط ZIP — مجموعة تسجيلات",
             "CSV بخصائص مستخرجة",
             "بيانات اصطناعية للتجربة البرمجية فقط",
         ],
@@ -315,6 +402,8 @@ preprocessing_info = {
 }
 source_mode = mode
 file_token = None
+zip_manifest = None
+zip_summary = None
 
 if mode in ("NinaPro / MATLAB MAT", "بيانات EMG خاصة / MATLAB MAT"):
     uploads = st.file_uploader(
@@ -560,6 +649,161 @@ elif mode == "CSV بإشارات EMG خام":
         except Exception as exc:
             st.error(f"تعذر قراءة CSV: {exc}")
 
+elif mode == "ملف مضغوط ZIP — مجموعة تسجيلات":
+    st.subheader("مصدر البيانات | ملف مضغوط")
+    st.write(
+        "ارفع أرشيف ZIP يحتوي ملفات CSV للتسجيلات الخام. سيقرأ المختبر الملفات مباشرة من الأرشيف "
+        "دون استخراجها إلى مجلد عام، ويفحص الأسماء والبنية والحجم والتوافق قبل جمعها."
+    )
+    st.caption(
+        "تسمية الملفات مثل P1_G1_Resting_R01.csv تساعد على استنتاج الشخص والإيماءة والتسجيل. "
+        "لن يُنشئ المختبر فئة أو هوية غير موجودة في الملف أو اسم التسجيل."
+    )
+    zip_upload = st.file_uploader(
+        "ملف مجموعة البيانات المضغوط (.zip)",
+        type=["zip"],
+        accept_multiple_files=False,
+        key="dataset_zip_upload",
+    )
+    if zip_upload is not None:
+        zip_bytes = zip_upload.getvalue()
+        file_token = sha256_bytes(zip_bytes)
+        try:
+            raw, zip_manifest, zip_summary = load_zip_csv_dataset(zip_bytes)
+            if raw.empty:
+                raise ValueError("لم تُنتج ملفات CSV عينات قابلة للتحليل.")
+            raw = raw.copy()
+
+            time_columns = [
+                name for name in raw.columns
+                if str(name).strip().lower() in {"time (ms)", "time_ms", "time (milliseconds)"}
+            ]
+            if time_columns:
+                time_values = pd.to_numeric(raw[time_columns[0]], errors="coerce").dropna().to_numpy(float)
+                positive_steps = np.diff(time_values)
+                positive_steps = positive_steps[positive_steps > 0]
+                if len(positive_steps):
+                    step_ms = float(np.median(positive_steps))
+                    if step_ms > 0 and np.allclose(positive_steps, step_ms, rtol=1e-3, atol=1e-9):
+                        preprocessing_info["sampling_rate_hz"] = 1000.0 / step_ms
+                        preprocessing_info["sampling_rate_source_variable"] = (
+                            f"derived from {time_columns[0]} median positive interval ({step_ms:g} ms)"
+                        )
+
+            label_candidates = raw.columns.tolist()
+            preferred_label = (
+                label_candidates.index("gesture_label")
+                if "gesture_label" in label_candidates else 0
+            )
+            label_col = st.selectbox(
+                "عمود تسمية الإيماءة",
+                label_candidates,
+                index=preferred_label,
+                key="zip_label_col",
+                help="استخدم العمود الموجود داخل CSV أو التسمية المستنتجة من اسم الملف عند توفرها.",
+            )
+            identifiers = [c for c in raw.columns if c != label_col]
+            candidates = raw.select_dtypes(include=np.number).columns.tolist()
+            likely_ids = [
+                c for c in identifiers
+                if any(k in c.lower() for k in [
+                    "subject", "participant", "person", "record", "session",
+                    "trial", "rep", "sample", "time", "index", "gesture",
+                    "source_file", "archive_member",
+                ])
+            ]
+            channel_candidates = [c for c in candidates if c != label_col]
+            suggested_channels = [c for c in channel_candidates if c not in likely_ids]
+            channels = st.multiselect(
+                "قنوات EMG الرقمية",
+                channel_candidates,
+                default=suggested_channels,
+                key="zip_channels",
+            )
+            segment_candidates = [
+                c for c in identifiers
+                if any(k in c.lower() for k in [
+                    "subject", "participant", "person", "record", "session",
+                    "trial", "rep", "source_file", "archive_member",
+                ])
+            ]
+            segment_defaults = [
+                c for c in ("subject_id", "recording_id", "source_file")
+                if c in segment_candidates
+            ]
+            segment_cols = st.multiselect(
+                "أعمدة حدود التسجيلات",
+                identifiers,
+                default=segment_defaults,
+                key="zip_segment_cols",
+                help="هذه الأعمدة تمنع دمج النوافذ بين الأشخاص والتسجيلات المنفصلة.",
+            )
+            metadata_cols = list(segment_cols)
+            split_defaults = []
+            if "subject_id" in segment_cols and raw["subject_id"].nunique() >= 3:
+                split_defaults = ["subject_id"]
+            elif "source_file" in segment_cols and raw["source_file"].nunique() >= 3:
+                split_defaults = ["source_file"]
+            elif "recording_id" in segment_cols and raw["recording_id"].nunique() >= 3:
+                split_defaults = ["recording_id"]
+            split_groups = st.multiselect(
+                "مجموعات الفصل المستقل",
+                segment_cols,
+                default=split_defaults,
+                key="zip_split_groups",
+            )
+
+            st.markdown("#### تقرير محتويات الأرشيف")
+            z1, z2, z3, z4 = st.columns(4)
+            z1.metric("ملفات CSV", f"{zip_summary['csv_files_loaded']:,}")
+            z2.metric("العينات", f"{zip_summary['combined_rows']:,}")
+            z3.metric("الأشخاص", f"{len(zip_summary['unique_subjects']):,}" if zip_summary["unique_subjects"] else "غير محدد")
+            z4.metric("الإيماءات", f"{len(zip_summary['unique_gestures']):,}" if zip_summary["unique_gestures"] else "غير محدد")
+            st.dataframe(zip_manifest, use_container_width=True, hide_index=True)
+            if zip_summary["schema_mismatches"]:
+                st.warning(
+                    "بعض الملفات تختلف في أعمدتها. تم جمع الأعمدة المتاحة دون إسقاطها، "
+                    "لكن راجع جدول المحتويات والقيم المفقودة قبل المتابعة."
+                )
+            if zip_summary["skipped_files"]:
+                st.caption(
+                    "عناصر غير CSV لم تُحمّل: "
+                    + "، ".join(zip_summary["skipped_files"][:10])
+                )
+            if zip_summary["numeric_conversion_invalid"]:
+                st.warning(
+                    "عُثر على نصوص في أعمدة يفترض أن تكون رقمية وحُوّلت إلى قيم مفقودة قابلة للمراجعة: "
+                    + str(zip_summary["numeric_conversion_invalid"])
+                )
+            if not zip_summary["unique_subjects"]:
+                st.warning("لم يمكن استنتاج subject_id من الأعمدة أو أسماء الملفات. أضف معرّف الشخص أو راجعه يدويًا.")
+            if not zip_summary["unique_gestures"]:
+                st.warning("لم يمكن استنتاج gesture_label من الأعمدة أو أسماء الملفات. اختر عمود الفئة الصحيح أو أصلح تسمية الملفات.")
+            if channels:
+                raw_frame = raw.copy()
+                raw_frame[label_col] = raw_frame[label_col].astype("string").str.strip()
+                dataset_info = {
+                    "name": zip_upload.name,
+                    "kind": "ZIP collection of raw CSV recordings",
+                    "archive_files": zip_manifest["file"].tolist(),
+                    "archive_summary": zip_summary,
+                    "sha256": file_token,
+                    "raw_samples": int(len(raw_frame)),
+                    "channels": channels,
+                    "sampling_rate_hz": preprocessing_info.get("sampling_rate_hz"),
+                    "sampling_rate_source": preprocessing_info.get("sampling_rate_source_variable"),
+                    "subjects": zip_summary["unique_subjects"],
+                    "classes": zip_summary["unique_gestures"],
+                    "is_synthetic": False,
+                }
+                st.success(
+                    f"تمت قراءة {zip_summary['csv_files_loaded']:,} ملف CSV "
+                    f"وتجميع {len(raw_frame):,} عينة في ذاكرة المختبر."
+                )
+        except Exception as exc:
+            raw_frame = None
+            st.error(f"تعذر قراءة أرشيف ZIP: {exc}")
+
 elif mode == "CSV بخصائص مستخرجة":
     upload = st.file_uploader("ارفع CSV: صف لكل نافذة وخصائص رقمية مع عمود الفئة", type=["csv"], key="features_csv")
     if upload is not None:
@@ -619,7 +863,8 @@ elif mode == "بيانات اصطناعية للتجربة البرمجية فق
 if file_token and st.session_state.get("dataset_token") != file_token:
     for key in ("saved_features", "saved_experiment", "saved_cross_subject_experiment",
                 "saved_figures", "saved_report_payload", "experiment_token", "cross_experiment_token",
-                "processed_raw", "processing_token", "preprocessing_meta"):
+                "processed_raw", "processing_token", "preprocessing_meta",
+                "cleaned_raw", "cleaning_log", "cleaning_config_token"):
         st.session_state.pop(key, None)
     st.session_state["dataset_token"] = file_token
 
@@ -632,6 +877,72 @@ if raw_frame is not None:
         if "label_variable" in preprocessing_info:
             label_col = preprocessing_info["label_variable"]
     if label_col is not None:
+        raw_frame = raw_frame.copy()
+        cleaning_defaults = {
+            "drop_duplicates": False,
+            "drop_invalid": False,
+        }
+        with st.expander("التنظيف الأولي ومراجعة جودة البيانات", expanded=mode == "ملف مضغوط ZIP — مجموعة تسجيلات"):
+            st.write(
+                "يُنشئ المختبر نسخة عمل مستقلة. تحويل القنوات إلى قيم رقمية وتنظيف أسماء الأعمدة "
+                "يُسجّلان في سجل المعالجة؛ لا تُعدّل الملفات الأصلية."
+            )
+            drop_duplicates_choice = st.checkbox(
+                "إزالة الصفوف المتطابقة بالكامل",
+                value=False,
+                key="clean_drop_duplicates",
+                help="لا تفعّلها إلا بعد التأكد أن الصفوف المتطابقة ليست عينات حقيقية متكررة.",
+            )
+            drop_invalid_choice = st.checkbox(
+                "استبعاد الصفوف التي تفتقد تسمية الإيماءة أو قيمة في إحدى القنوات",
+                value=False,
+                key="clean_drop_invalid",
+                help="الخيار الافتراضي هو الاحتفاظ بها وإظهار النواقص بدل حذف البيانات تلقائيًا.",
+            )
+            cleaning_config = (
+                file_token, label_col, tuple(channels),
+                bool(drop_duplicates_choice), bool(drop_invalid_choice),
+            )
+            if st.session_state.get("cleaning_config_token") != cleaning_config:
+                for key in ("cleaned_raw", "cleaning_log", "processed_raw", "saved_features",
+                            "saved_experiment", "saved_cross_subject_experiment",
+                            "saved_figures", "saved_report_payload", "processing_token",
+                            "preprocessing_meta"):
+                    st.session_state.pop(key, None)
+                st.session_state["cleaning_config_token"] = cleaning_config
+            if st.button("تنفيذ التنظيف وإنشاء نسخة التحليل", key="run_initial_cleaning"):
+                try:
+                    cleaned, cleaning_log = clean_raw_dataset(
+                        raw_frame,
+                        channel_cols=channels,
+                        label_col=label_col,
+                        drop_exact_duplicates=drop_duplicates_choice,
+                        drop_invalid_signal_rows=drop_invalid_choice,
+                    )
+                    st.session_state["cleaned_raw"] = cleaned
+                    st.session_state["cleaning_log"] = cleaning_log
+                    st.success(
+                        f"اكتمل إعداد نسخة التحليل: {cleaning_log['input_rows']:,} ← "
+                        f"{cleaning_log['output_rows']:,} صف."
+                    )
+                except Exception as exc:
+                    st.error(f"تعذر تنظيف نسخة التحليل: {exc}")
+
+            cleaning_log = st.session_state.get("cleaning_log")
+            if cleaning_log:
+                st.markdown("**سجل إجراءات التنظيف**")
+                st.json(cleaning_log, expanded=False)
+                st.caption("يظل المصدر الأصلي كما هو؛ التنظيف يُطبّق على نسخة التحليل فقط.")
+
+        if st.session_state.get("cleaning_config_token") == (
+            file_token, label_col, tuple(channels),
+            bool(st.session_state.get("clean_drop_duplicates", False)),
+            bool(st.session_state.get("clean_drop_invalid", False)),
+        ) and st.session_state.get("cleaned_raw") is not None:
+            raw_frame = st.session_state["cleaned_raw"].copy()
+            if "cleaning_log" in st.session_state:
+                dataset_info["cleaning_log"] = st.session_state["cleaning_log"]
+
         raw_frame[label_col] = raw_frame[label_col].astype(str)
         all_labels = sorted(raw_frame[label_col].dropna().unique().tolist())
         excluded_labels = st.multiselect("فئات لا تريد إدراجها في التدريب (اختياري)", all_labels, default=[])
@@ -818,8 +1129,16 @@ if feature_frame is not None:
         ]
         recording_options_detected = [
             c for c in feature_frame.columns
-            if any(token in str(c).lower() for token in ("recording", "record", "source_file", "trial", "repetition", "rerepetition", "session"))
+            if any(token in str(c).lower() for token in ("recording_uid", "source_file", "recording", "record", "trial", "repetition", "rerepetition", "session"))
         ]
+        if "recording_uid" in recording_options_detected:
+            recording_options_detected = ["recording_uid"] + [
+                c for c in recording_options_detected if c != "recording_uid"
+            ]
+        elif "source_file" in recording_options_detected:
+            recording_options_detected = ["source_file"] + [
+                c for c in recording_options_detected if c != "source_file"
+            ]
         distinct_subjects = int(feature_frame[subject_options_detected[0]].nunique()) if subject_options_detected else 0
         distinct_recordings = int(feature_frame[recording_options_detected[0]].nunique()) if recording_options_detected else 0
         st.markdown('<div class="section-kicker">DATASET OVERVIEW · نظرة عامة على البيانات</div>', unsafe_allow_html=True)
