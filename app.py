@@ -35,167 +35,51 @@ st.set_page_config(
 )
 st.markdown("""
 <style>
-:root {
-  --research-ink: #1F2937;
-  --research-muted: #64748B;
-  --research-line: #D9E0E7;
-  --research-paper: #FFFFFF;
-  --research-ground: #F4F6F8;
-  --research-accent: #235B73;
-  --research-accent-soft: #EAF1F5;
-}
-html, body, [class*="css"], .stApp { direction: rtl; text-align: right; }
-.stApp { background: var(--research-ground); color: var(--research-ink); }
-.block-container { max-width: 1280px; padding: 1.5rem 2rem 3rem; margin-left: auto; margin-right: auto; }
-[data-testid="stSidebar"] {
-  background: #FFFFFF;
-  border-left: 1px solid var(--research-line);
-}
-[data-testid="stSidebar"] * { text-align: right; color: var(--research-ink); }
-[data-testid="stSidebar"] [data-testid="stMarkdownContainer"] p,
-[data-testid="stSidebar"] label { color: #475569 !important; }
-[data-testid="stSidebar"] hr { border-color: var(--research-line); }
-.main .block-container h1,
-.main .block-container h2,
-.main .block-container h3,
-.main .block-container h4 {
-  color: var(--research-ink);
-  letter-spacing: -0.01em;
-  text-align: center;
-}
-.main .block-container h1 { font-weight: 720 !important; font-size: 1.9rem !important; }
-.main .block-container h2 { font-weight: 700 !important; font-size: 1.4rem !important; }
-.main .block-container h3 { font-weight: 680 !important; font-size: 1.15rem !important; }
-[data-testid="stSidebar"] h1,
-[data-testid="stSidebar"] h2,
-[data-testid="stSidebar"] h3,
-[data-testid="stSidebar"] h4 { text-align: right !important; }
-p, li, label { line-height: 1.65; }
-[data-testid="stMetric"] {
-  background: var(--research-paper);
-  border: 1px solid var(--research-line);
-  border-radius: 7px;
-  padding: 13px 15px;
-  box-shadow: none;
-}
-[data-testid="stMetricLabel"] { color: var(--research-muted); font-weight: 600; }
-[data-testid="stMetricValue"] { direction: ltr; text-align: right; color: var(--research-ink); font-weight: 720; }
-[data-testid="stMetricDelta"] { direction: ltr; }
-.stButton > button, .stDownloadButton > button {
-  border-radius: 5px;
-  min-height: 2.45rem;
-  font-weight: 650;
-  border: 1px solid #CBD5DF;
-  box-shadow: none;
-  transition: background-color .12s ease, border-color .12s ease;
-}
-.stButton > button[kind="primary"] {
-  background: var(--research-accent);
-  color: #FFFFFF;
-  border: 1px solid var(--research-accent);
-  box-shadow: none;
-}
-.stButton > button[kind="primary"]:hover {
-  background: #19475B;
-  border-color: #19475B;
-}
-.stButton > button:hover, .stDownloadButton > button:hover {
-  border-color: var(--research-accent);
-  transform: none;
-}
-[data-testid="stDataFrame"], [data-testid="stTable"] {
-  border: 1px solid var(--research-line);
-  border-radius: 6px;
-  overflow: hidden;
-  background: #FFFFFF;
-}
-[data-testid="stFileUploader"] {
-  background: #FFFFFF;
-  border: 1px solid #C9D3DD;
-  border-radius: 6px;
-  padding: 8px;
-}
-[data-testid="stExpander"] {
-  background: #FFFFFF;
-  border: 1px solid var(--research-line);
-  border-radius: 6px;
-  margin-bottom: 8px;
-}
-[data-testid="stAlert"] { border-radius: 6px; }
-code, pre { direction: ltr; text-align: left; }
-.research-header {
-  max-width: 1120px;
-  margin: .25rem auto 1.5rem;
-  padding: 1.7rem 2rem 1.55rem;
-  background: #FFFFFF;
-  border: 1px solid var(--research-line);
-  border-bottom: 3px solid var(--research-accent);
-  border-radius: 6px;
-  box-shadow: none;
-  text-align: center;
-}
-.research-eyebrow {
-  color: var(--research-muted);
-  font-size: .7rem;
-  font-weight: 700;
-  letter-spacing: .1em;
-  margin-bottom: .6rem;
-  text-align: center;
-}
-.research-title {
-  max-width: 1040px;
-  margin: 0 auto .55rem;
-  color: var(--research-ink);
-  font-size: clamp(1.45rem, 2.7vw, 2rem);
-  line-height: 1.5;
-  font-weight: 740;
-  text-align: center;
-}
-.research-subtitle {
-  color: #526174;
-  font-size: .94rem;
-  line-height: 1.85;
-  max-width: 900px;
-  margin: 0 auto;
-  text-align: center;
-}
-.research-source-line {
-  max-width: 920px;
-  margin: 1rem auto 0;
-  padding-top: .8rem;
-  border-top: 1px solid var(--research-line);
-  color: #5B6877;
-  font-size: .84rem;
-  line-height: 1.8;
-  text-align: center;
-}
-.section-kicker {
-  color: var(--research-accent);
-  font-size: .72rem;
-  font-weight: 760;
-  letter-spacing: .075em;
-  margin: 1.15rem auto .3rem;
-  text-transform: uppercase;
-  text-align: center;
-}
-.section-kicker:after {
-  content: "";
-  display: block;
-  width: 34px;
-  height: 2px;
-  margin: .5rem auto 0;
-  background: var(--research-accent);
-}
-[data-testid="stCaptionContainer"] { color: var(--research-muted); }
-hr { border-color: var(--research-line); }
-@media (max-width: 700px) {
-  .block-container { padding: .8rem .75rem 2rem; }
-  .research-header { padding: 1rem .85rem; }
-  .research-title { font-size: 1.42rem; }
-  .research-subtitle { font-size: .88rem; }
-  [data-testid="stMetric"] { padding: 10px 11px; }
-  .main .block-container h1 { font-size: 1.55rem !important; }
-}
+:root{--ink:#14313a;--muted:#647a7d;--line:#d7e2dc;--paper:#fff;--ground:#f3f6f2;--teal:#16776f;--teal-dark:#10584f;--mint:#a9d8c6;--gold:#efbd68}
+html,body,[class*="css"],.stApp{direction:rtl;text-align:right}.stApp{color:var(--ink);background:radial-gradient(ellipse at 9% 0%,rgba(86,164,143,.10),transparent 31rem),linear-gradient(180deg,#f8faf7,var(--ground) 54%,#f1f5f1)}
+.block-container{max-width:1440px;padding:1.35rem 2.15rem 3.5rem;margin-inline:auto}
+[data-testid="stSidebar"]{background:linear-gradient(180deg,#fbfdfb,#edf4ef);border-left:1px solid var(--line)}
+[data-testid="stSidebar"] *{text-align:right;color:var(--ink)}[data-testid="stSidebar"] h1,[data-testid="stSidebar"] h2,[data-testid="stSidebar"] h3{font-weight:760!important;letter-spacing:-.025em}
+[data-testid="stSidebar"] [data-testid="stMarkdownContainer"] p,[data-testid="stSidebar"] label{color:#52696a!important}[data-testid="stSidebar"] hr{border-color:var(--line);margin:1.15rem 0}
+.main .block-container h1,.main .block-container h2,.main .block-container h3,.main .block-container h4{color:var(--ink);letter-spacing:-.025em;text-align:right}
+.main .block-container h1{font-weight:780!important;font-size:1.8rem!important}.main .block-container h2{font-weight:760!important;font-size:1.42rem!important}.main .block-container h3{font-weight:730!important;font-size:1.13rem!important}
+p,li,label{line-height:1.72}
+[data-testid="stMetric"]{background:linear-gradient(145deg,#fff,#fbfdfb);border:1px solid var(--line);border-radius:15px;padding:15px 17px;box-shadow:0 5px 18px rgba(25,62,54,.045)}
+[data-testid="stMetricLabel"]{color:var(--muted);font-weight:650}[data-testid="stMetricValue"]{direction:ltr;text-align:right;color:var(--ink);font-weight:780}[data-testid="stMetricDelta"]{direction:ltr}
+.stButton>button,.stDownloadButton>button{border-radius:10px;min-height:2.65rem;font-weight:680;border:1px solid #c8d8d0;box-shadow:0 2px 6px rgba(20,49,58,.035);transition:background-color .16s,border-color .16s,transform .16s,box-shadow .16s}
+.stButton>button[kind="primary"]{background:linear-gradient(115deg,var(--teal-dark),var(--teal));color:#fff;border:1px solid var(--teal);box-shadow:0 6px 16px rgba(22,119,111,.20)}
+.stButton>button[kind="primary"]:hover{background:#0e655c;border-color:#0e655c;box-shadow:0 8px 20px rgba(22,119,111,.24);transform:translateY(-1px)}
+.stButton>button:hover,.stDownloadButton>button:hover{border-color:var(--teal);color:var(--teal-dark)}
+[data-testid="stDataFrame"],[data-testid="stTable"]{border:1px solid var(--line);border-radius:13px;overflow:hidden;background:var(--paper);box-shadow:0 4px 14px rgba(25,62,54,.035)}
+[data-testid="stFileUploader"]{background:linear-gradient(145deg,#fff,#f6faf7);border:1px dashed #9bb9ad;border-radius:15px;padding:10px}
+[data-testid="stExpander"]{background:rgba(255,255,255,.92);border:1px solid var(--line);border-radius:13px;margin-bottom:10px;box-shadow:0 3px 12px rgba(25,62,54,.025)}
+[data-testid="stAlert"]{border-radius:12px}[data-testid="stRadio"] label,[data-testid="stCheckbox"] label{line-height:1.55}code,pre{direction:ltr;text-align:left}
+.lab-hero{isolation:isolate;position:relative;overflow:hidden;display:grid;grid-template-columns:minmax(0,1.22fr) minmax(255px,.78fr);align-items:center;gap:clamp(1.5rem,4vw,4.5rem);margin:.15rem 0 1.05rem;padding:clamp(1.65rem,4vw,3.25rem);min-height:300px;color:#f5fbf7;background:radial-gradient(circle at 12% 18%,rgba(88,174,145,.23),transparent 22rem),linear-gradient(118deg,#102b34,#16454b 60%,#1a625b);border:1px solid rgba(255,255,255,.12);border-radius:23px;box-shadow:0 18px 42px rgba(16,43,52,.16)}
+.lab-hero:before{content:"";position:absolute;z-index:-1;inset:0;opacity:.14;background-image:radial-gradient(rgba(230,246,236,.7) .65px,transparent .65px);background-size:17px 17px;mask-image:linear-gradient(110deg,transparent 10%,#000 70%)}
+.hero-copy{position:relative;z-index:1}.hero-meta{display:flex;align-items:center;gap:.65rem;margin-bottom:1rem;color:#b6d6c9;font:650 .69rem/1.4 "SFMono-Regular",Consolas,monospace;letter-spacing:.12em;text-transform:uppercase}
+.hero-live{width:8px;height:8px;border-radius:50%;background:var(--gold);box-shadow:0 0 0 4px rgba(239,189,104,.14)}.hero-index{margin-right:auto;padding:.25rem .55rem;border:1px solid rgba(206,232,218,.26);border-radius:999px;color:#d6e8df;letter-spacing:.05em}
+.hero-title{max-width:760px;margin:0 0 .72rem;color:#fbfdf9;font-size:clamp(1.7rem,3.25vw,2.85rem);font-weight:780;letter-spacing:-.04em;line-height:1.35}
+.hero-title span{display:inline-block;margin-top:.2rem;color:#addbc7;font:520 clamp(.95rem,1.45vw,1.17rem)/1.4 "SFMono-Regular",Consolas,monospace;letter-spacing:.045em}
+.hero-subtitle{max-width:690px;margin:0;color:#d0e0d9;font-size:.99rem;line-height:1.9}
+.hero-tags{display:flex;flex-wrap:wrap;gap:.5rem;margin-top:1.35rem}.hero-tags span{padding:.36rem .68rem;color:#d8eee4;background:rgba(234,248,239,.08);border:1px solid rgba(206,232,218,.20);border-radius:7px;font:600 .68rem/1.4 "SFMono-Regular",Consolas,monospace}
+.signal-plate{position:relative;padding:1.05rem;background:rgba(8,30,36,.30);border:1px solid rgba(218,241,227,.22);border-radius:17px;box-shadow:inset 0 1px rgba(255,255,255,.06);backdrop-filter:blur(6px)}
+.signal-plate-head{display:flex;justify-content:space-between;align-items:center;margin-bottom:.85rem;color:#c3ded1;font:600 .64rem/1.4 "SFMono-Regular",Consolas,monospace;letter-spacing:.08em}.signal-plate-head b{color:var(--gold);font-weight:650}
+.signal-plot{display:block;width:100%;height:auto;overflow:visible}.signal-footer{display:flex;justify-content:space-between;gap:.5rem;margin-top:.55rem;color:#a9c7bc;font:500 .62rem/1.5 "SFMono-Regular",Consolas,monospace}
+.workflow-rail{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));margin:0 0 1.65rem;padding:.85rem 1rem;background:rgba(255,255,255,.78);border:1px solid var(--line);border-radius:13px;box-shadow:0 4px 14px rgba(25,62,54,.035)}
+.workflow-step{position:relative;display:flex;align-items:center;gap:.55rem;min-width:0;padding:.2rem .55rem;color:#536a6a;font-size:.78rem;font-weight:650}
+.workflow-step:not(:last-child):after{content:"";position:absolute;left:-.05rem;top:50%;width:1rem;height:1px;background:#c9d8d0}
+.workflow-number{display:grid;place-items:center;flex:0 0 1.75rem;width:1.75rem;height:1.75rem;color:var(--teal-dark);background:#e4f1e9;border:1px solid #cee2d5;border-radius:50%;font:650 .62rem/1 "SFMono-Regular",Consolas,monospace}
+.workflow-label{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.section-kicker{color:var(--teal-dark);font:700 .67rem/1.5 "SFMono-Regular",Consolas,monospace;letter-spacing:.1em;margin:1.25rem 0 .35rem;text-transform:uppercase;text-align:right}
+.section-kicker:after{content:"";display:block;width:32px;height:2px;margin:.42rem 0 0;background:var(--gold)}
+[data-testid="stCaptionContainer"]{color:var(--muted)}hr{border-color:var(--line)}
+.empty-panel{position:relative;overflow:hidden;margin:.65rem 0 1rem;padding:1.5rem;background:linear-gradient(125deg,#fff,#f2f8f3);border:1px solid var(--line);border-radius:17px}
+.empty-panel:after{content:"";position:absolute;left:-2rem;bottom:-3rem;width:10rem;height:10rem;border-radius:50%;background:radial-gradient(circle,rgba(74,157,126,.13),transparent 70%)}
+.empty-kicker{color:var(--teal);font:650 .65rem/1.5 "SFMono-Regular",Consolas,monospace;letter-spacing:.12em}.empty-title{margin:.35rem 0;color:var(--ink);font-size:1.35rem;font-weight:760}
+.empty-copy{max-width:800px;margin:0;color:var(--muted);font-size:.91rem;line-height:1.85}
+@media(max-width:850px){.block-container{padding:.9rem 1rem 2.25rem}.lab-hero{grid-template-columns:1fr;min-height:unset}.signal-plate{max-width:510px}.workflow-rail{padding:.65rem .35rem}.workflow-step{flex-direction:column;justify-content:center;gap:.32rem;padding:.15rem;font-size:.68rem}.workflow-step:not(:last-child):after{display:none}}
+@media(max-width:520px){.block-container{padding:.7rem .65rem 1.8rem}.lab-hero{padding:1.25rem;border-radius:16px}.hero-title{font-size:1.6rem}.hero-subtitle{font-size:.88rem}.workflow-label{white-space:normal;text-align:center;font-size:.62rem}[data-testid="stMetric"]{padding:11px 12px}}
+@media(prefers-reduced-motion:reduce){*,*:before,*:after{scroll-behavior:auto!important;transition-duration:.01ms!important}}
 </style>
 """, unsafe_allow_html=True)
 
@@ -406,20 +290,29 @@ def make_report_payload(dataset, preprocessing, split_counts, split_strategy,
 
 
 st.markdown("""
-<header class="research-header">
-  <div class="research-eyebrow">SURFACE EMG · RESEARCH ANALYSIS</div>
-  <div class="research-title">مختبر التحليل العلمي لإشارات العضلات السطحية <span dir="ltr">(sEMG)</span></div>
-  <div class="research-subtitle">
-    بيئة بحثية لإدارة البيانات الخام، ومراجعة جودة الإشارات، ومعالجتها، واستخراج الخصائص،
-    وتقييم نماذج التصنيف، وتوثيق الإجراءات والنتائج بأسلوب قابل للمراجعة وإعادة التنفيذ.
+<header class="lab-hero" dir="rtl">
+  <div class="hero-copy">
+    <div class="hero-meta"><span class="hero-live"></span> RESEARCH WORKSPACE <span class="hero-index">sEMG / 01</span></div>
+    <h1 class="hero-title">مختبر الإشارات العضلية<br><span dir="ltr">Surface EMG · Signal Analysis</span></h1>
+    <p class="hero-subtitle">من الإشارة الخام إلى نتيجة قابلة للتفسير وإعادة الإنتاج؛ افحص جودة التسجيلات، جهّز البيانات، ثم قارن نماذج التصنيف ضمن مسار بحثي موثّق.</p>
+    <div class="hero-tags"><span>MATLAB / MAT</span><span>RAW EMG / CSV</span><span>RECORDING ZIP</span><span>KNN · PNN</span></div>
   </div>
-  <div class="research-source-line">
-    <strong>مصادر البيانات:</strong>
-    ملفات MATLAB بصيغة MAT، وملفات CSV للإشارات الخام أو الخصائص المستخرجة،
-    وأرشيف ZIP يضم عدة تسجيلات CSV. يفحص المختبر بنية الملفات ومعرّفات المشاركين
-    والتسجيلات قبل بدء المعالجة والتحليل.
+  <div class="signal-plate" aria-label="Illustration of an EMG signal">
+    <div class="signal-plate-head"><span>CHANNEL 01 / EMG</span><b>● SIGNAL PATH</b></div>
+    <svg class="signal-plot" viewBox="0 0 440 150" role="img" aria-label="Decorative surface EMG waveform">
+      <g stroke="rgba(210,238,222,.13)" stroke-width="1"><path d="M0 25H440M0 60H440M0 95H440M0 130H440"/><path d="M35 0V150M105 0V150M175 0V150M245 0V150M315 0V150M385 0V150"/></g>
+      <path d="M0 83 C12 81 15 79 24 83 S38 87 46 82 L53 79 L58 89 L64 75 L70 83 C78 85 81 83 88 81 S101 78 107 84 L114 88 L120 56 L127 112 L134 70 L141 84 C154 89 161 80 171 83 S185 87 193 82 L199 78 L205 88 L211 73 L218 83 C229 86 237 79 247 83 S262 88 270 82 L278 77 L284 90 L290 68 L296 84 C308 88 316 79 325 82 S340 86 349 81 L357 77 L363 92 L369 72 L376 84 C387 87 395 80 404 82 S425 84 440 80" fill="none" stroke="#a9d8c6" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/>
+    </svg>
+    <div class="signal-footer"><span>AMPLITUDE / μV</span><span>TIME →</span><span>01 — 05</span></div>
   </div>
 </header>
+<nav class="workflow-rail" aria-label="Research workflow">
+  <div class="workflow-step"><span class="workflow-number">01</span><span class="workflow-label">إدخال البيانات</span></div>
+  <div class="workflow-step"><span class="workflow-number">02</span><span class="workflow-label">فحص الجودة</span></div>
+  <div class="workflow-step"><span class="workflow-number">03</span><span class="workflow-label">المعالجة والخصائص</span></div>
+  <div class="workflow-step"><span class="workflow-number">04</span><span class="workflow-label">تقييم النماذج</span></div>
+  <div class="workflow-step"><span class="workflow-number">05</span><span class="workflow-label">التقرير والمرفقات</span></div>
+</nav>
 """, unsafe_allow_html=True)
 
 with st.expander("مبادئ النزاهة العلمية وحدود المنصة", expanded=False):
@@ -2482,21 +2375,12 @@ if feature_frame is not None:
                     st.error(f"تعذر إنشاء ملفات التقرير: {exc}")
 else:
     st.markdown("""
-    <div class="research-header">
-      <div class="research-eyebrow">DATASET WORKSPACE · START HERE</div>
-      <div class="research-title">ابدأ باختيار مصدر البيانات</div>
-      <div class="research-subtitle">
-        اختر نوع البيانات من قائمة مصدر البيانات، ثم اتبع إعدادات الاستيراد والفحص.
-        بعد تحميل الإشارات، يمكنك مراجعة الجودة وتنظيف نسخة التحليل واستخراج الخصائص
-        قبل تشغيل تجارب KNN وPNN.
-      </div>
-      <div class="research-source-line">
-        <strong>المدخلات المدعومة:</strong>
-        MATLAB MAT · CSV خام · ZIP يحتوي تسجيلات CSV · CSV للخصائص المستخرجة.
-        البيانات الاصطناعية متاحة لاختبار وظائف البرنامج فقط.
-      </div>
-    </div>
-    """, unsafe_allow_html=True)
+<div class="empty-panel">
+  <div class="empty-kicker">DATASET WORKSPACE / READY</div>
+  <div class="empty-title">ابدأ من مصدر بياناتك</div>
+  <p class="empty-copy">اختر صيغة الإشارة من لوحة الإعدادات. سيبدأ المختبر بفحص بنية الملفات ومعرّفات المشاركين، ثم يوجّهك لمراجعة الجودة والمعالجة قبل بناء الخصائص وتشغيل KNN وPNN. المدخلات: ملفات MAT وCSV الخام وZIP لمجموعات التسجيلات، أو CSV للخصائص المستخرجة.</p>
+</div>
+""", unsafe_allow_html=True)
 
 with st.expander("تعريفات الخصائص والحدود المنهجية"):
     st.markdown(
