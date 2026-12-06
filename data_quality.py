@@ -126,7 +126,7 @@ def build_analysis_plan(readiness: dict[str, Any], requested: dict[str, Any] | N
         "steps": [
             {"step": "preserve_source", "action": "keep_uploaded_bytes_immutable", "automatic": True},
             {"step": "schema", "action": "use_confirmed_label_and_signal_columns", "automatic": True},
-            {"step": "sampling_rate", "action": "use_documented_rate_only", "value": None, "automatic": False},
+            {"step": "sampling_rate", "action": "use_documented_rate_only", "value": (requested or {}).get("sampling_rate_hz"), "automatic": bool((requested or {}).get("sampling_rate_hz"))},
             {"step": "preprocessing", "action": "process_within_recording_boundaries", "automatic": True},
             {"step": "evaluation", "action": "group_holdout" if groups else "exploratory_only", "groups": groups, "overlap_percent": overlap, "automatic": bool(groups)},
             {"step": "report", "action": "include_provenance_limitations_and_per_class_metrics", "automatic": True},
