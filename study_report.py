@@ -179,6 +179,13 @@ def build_english_study(payload: dict, figures: list[dict] | None = None) -> tup
     )
     for note in readiness.get("warnings", []):
         doc.add_paragraph(str(note), style="List Bullet")
+    plan_steps = info["analysis_plan"].get("steps", [])
+    if plan_steps:
+        doc.add_paragraph(
+            "Analysis plan: " + "; ".join(
+                f"{item.get('step')}: {item.get('action')}" for item in plan_steps
+            )
+        )
     doc.add_heading("Uncertainty and reproducibility", level=1)
     intervals = info["intervals"]
     if intervals.get("available"):
@@ -236,6 +243,10 @@ def build_english_study(payload: dict, figures: list[dict] | None = None) -> tup
     )
     story.append(Paragraph(escape(quality_line), styles["StudyBody"]))
     story += [Paragraph(escape(str(note)), styles["StudyBody"]) for note in readiness.get("warnings", [])]
+    if plan_steps:
+        story.append(Paragraph(escape("Analysis plan: " + "; ".join(
+            f"{item.get('step')}: {item.get('action')}" for item in plan_steps
+        )), styles["StudyBody"]))
     story.append(Paragraph("Uncertainty and reproducibility", styles["Heading2"]))
     ci_text = json.dumps(intervals.get("intervals", {}), sort_keys=True) if intervals.get("available") else intervals.get("reason", "No independent-group confidence interval available.")
     story.append(Paragraph(escape(str(ci_text)), styles["StudyBody"]))
