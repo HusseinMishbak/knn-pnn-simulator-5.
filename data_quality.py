@@ -40,14 +40,20 @@ def inspect_dataset(
     groups = [c for c in group_columns if c in frame]
     subject = _column(frame, SUBJECT_ALIASES)
     recording = _column(frame, RECORDING_ALIASES)
+    try:
+        confirmed_rate = float(sampling_rate_hz)
+        if not np.isfinite(confirmed_rate) or confirmed_rate <= 0:
+            confirmed_rate = None
+    except (TypeError, ValueError):
+        confirmed_rate = None
     suggestions = {
         "label_column": {"value": label, "confidence": 1.0 if label else 0.0, "source": "user selection" if label else "unresolved"},
         "subject_column": {"value": subject, "confidence": .90 if subject else 0.0, "source": "recognized column name" if subject else "not found"},
         "recording_column": {"value": recording, "confidence": .85 if recording else 0.0, "source": "recognized column name" if recording else "not found"},
         "sampling_rate_hz": {
-            "value": sampling_rate_hz,
-            "confidence": .99 if sampling_rate_hz and sampling_rate_hz > 0 else 0.0,
-            "source": "user-confirmed setting" if sampling_rate_hz and sampling_rate_hz > 0 else "not inferred from row count or file name",
+            "value": confirmed_rate,
+            "confidence": .99 if confirmed_rate else 0.0,
+            "source": "user-confirmed setting" if confirmed_rate else "not inferred from row count or file name",
         },
     }
     missing_labels = int(frame[label].isna().sum()) if label else len(frame)
@@ -146,7 +152,7 @@ def runtime_provenance(dataset_hash: str | None = None, config: dict[str, Any] |
         "package_versions": packages,
         "dataset_sha256": dataset_hash or "not supplied",
         "configuration_sha256": hashlib.sha256(encoded).hexdigest(),
-        "application_revision": __import__("os").environ.get("GIT_COMMIT", "not exposed by runtime"),
+        "application_revision": __import__("os").environ.get("GIT_COMMIT") or __import__("os").environ.get("GITHUB_SHA", "not exposed by runtime"),
     }
 
 
