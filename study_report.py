@@ -193,6 +193,10 @@ def build_english_study(payload: dict, figures: list[dict] | None = None) -> tup
     doc.add_heading("Limitations", level=1)
     for note in info["limitations"]:
         doc.add_paragraph(note, style="List Bullet")
+    doc.add_heading("Methodological references", level=1)
+    doc.add_paragraph("Scikit-learn developers. Common pitfalls and recommended practices: data leakage. https://scikit-learn.org/stable/common_pitfalls.html")
+    doc.add_paragraph("Scikit-learn developers. Cross-validation: group-wise evaluation. https://scikit-learn.org/stable/modules/cross_validation.html")
+    doc.add_paragraph("Consensus for Experimental Design in Electromyography (CEDE). Checklist for reporting and critically appraising studies using EMG (CEDE-Check). https://www.sciencedirect.com/science/article/pii/S105064112400018X")
     for fig in chosen_figures:
         if not fig.get("png"):
             continue
@@ -238,6 +242,13 @@ def build_english_study(payload: dict, figures: list[dict] | None = None) -> tup
     story.append(Paragraph("Run provenance: " + escape(json.dumps(info["provenance"], sort_keys=True, default=str)), styles["StudyBody"]))
     story.append(Paragraph("Limitations", styles["Heading2"]))
     story += [Paragraph(escape(f"• {note}"), styles["StudyBody"]) for note in info["limitations"]]
+    story.append(Paragraph("Methodological references", styles["Heading2"]))
+    references = [
+        "Scikit-learn. Common pitfalls and recommended practices: data leakage. https://scikit-learn.org/stable/common_pitfalls.html",
+        "Scikit-learn. Cross-validation: group-wise evaluation. https://scikit-learn.org/stable/modules/cross_validation.html",
+        "CEDE. Checklist for reporting and critically appraising studies using EMG (CEDE-Check). https://www.sciencedirect.com/science/article/pii/S105064112400018X",
+    ]
+    story += [Paragraph(escape(reference), styles["StudyBody"]) for reference in references]
     for fig in chosen_figures:
         if fig.get("png"):
             story += [Paragraph(fig.get("caption_en", fig.get("name", "Figure")), styles["Heading3"]),
