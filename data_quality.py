@@ -79,7 +79,7 @@ def inspect_dataset(
     if missing_labels:
         blockers.append(f"{missing_labels} rows have missing labels. Exclude them explicitly with a recorded reason before training.")
     if len(class_counts) < 2:
-        blockers.append("At least two non-empty target classes are required for classification.")
+        blockers.append("يلزم وجود فئتين حقيقيتين على الأقل للتصنيف (at least two non-empty target classes).")
     if any(missing_signal.values()):
         blockers.append("One or more signal channels contain missing or non-numeric values; automatic repair is disabled to preserve raw measurements.")
     if any(nonfinite_signal.values()):
