@@ -1056,8 +1056,8 @@ elif mode == "ملف مضغوط ZIP — مجموعة تسجيلات":
                 members = [info for info in archive.infolist() if not info.is_dir() and info.filename.lower().endswith((".mat", ".csv"))]
                 if len(members) > 500:
                     raise ValueError("الأرشيف يحتوي أكثر من 500 ملف بيانات؛ قسّمه إلى مجموعات أصغر.")
-                if sum(info.file_size for info in members) > 2_000_000_000:
-                    raise ValueError("الحجم غير المضغوط للبيانات يتجاوز حد الاستيراد الآمن (2 GB).")
+                if sum(info.file_size for info in members) > 300_000_000:
+                    raise ValueError("الحجم غير المضغوط للأرشيف يتجاوز حد الذاكرة الآمن (300 MB). قسّم التسجيلات إلى أرشيفات أصغر.")
                 if any(info.file_size > 200_000_000 for info in members):
                     raise ValueError("يوجد ملف داخل الأرشيف يتجاوز حد 200 MB.")
                 if any(info.compress_size and info.file_size / info.compress_size > 1000 for info in members):
@@ -1077,6 +1077,15 @@ elif mode == "ملف مضغوط ZIP — مجموعة تسجيلات":
                 source_rows = []
                 if all(paired_flags):
                     explicit_subject = True
+                    estimated_rows = sum(
+                        len(layout["gesture_codes"]) * layout["repetitions_per_gesture"] * layout["samples_per_repetition"]
+                        for _, layout in paired_layouts
+                    )
+                    if estimated_rows > 500_000:
+                        raise ValueError(
+                            f"الأرشيف يحتوي نحو {estimated_rows:,} عينة خام، وهو أكبر من الحد الآمن للاستيراد في الخطة الحالية (500,000). "
+                            "قسّم التسجيلات إلى مجموعات أصغر؛ لم يبدأ التحليل."
+                        )
                     reference = paired_layouts[0][1]
                     for (filename, variables), (_, layout) in zip(loaded, paired_layouts):
                         if layout["gesture_codes"] != reference["gesture_codes"]:
@@ -1101,6 +1110,7 @@ elif mode == "ملف مضغوط ZIP — مجموعة تسجيلات":
                 else:
                     expected_channels = None
                     explicit_subject = True
+                    estimated_rows = 0
                     for index, (filename, variables) in enumerate(loaded):
                         signal_candidates = []
                         for name, value in variables.items():
@@ -1115,6 +1125,12 @@ elif mode == "ملف مضغوط ZIP — مجموعة تسجيلات":
                         preferred_signal = next((name for name in signal_candidates if name.split(".")[-1].lower() == "emg"), signal_candidates[0])
                         signal_name = st.selectbox(f"متغير الإشارة — {filename}", signal_candidates, index=signal_candidates.index(preferred_signal), key=f"zip_mat_signal_{file_token[:10]}_{index}")
                         signal = orient_signal_matrix(variables[signal_name])
+                        estimated_rows += int(signal.shape[0])
+                        if estimated_rows > 500_000:
+                            raise ValueError(
+                                f"ملفات MAT تتجاوز حد الاستيراد الآمن البالغ 500,000 عينة ({estimated_rows:,} عينة حتى الآن). "
+                                "قسّم التسجيلات إلى مجموعات أصغر؛ لم يبدأ التحليل."
+                            )
                         vectors = aligned_vector_variables(variables, signal.shape[0])
                         preferred_labels = [name for name in vectors if name.split(".")[-1].strip("_").lower() in {"restimulus", "stimulus", "gesture", "gesture_label", "label", "labels", "class", "target", "movement"}]
                         if not vectors:
