@@ -54,6 +54,43 @@ def _validate_partition(train_df, val_df, test_df, feature_cols, label_col):
             raise ValueError(f"يجب أن يحتوي قسم {name} على جميع فئات التدريب. أعد تقسيم البيانات أو راجع الفئات والمجموعات.")
 
 
+
+def _group_bootstrap_intervals(y_true, pred_knn, pred_pnn, labels, groups, seed, replicates=1000):
+    """Cluster bootstrap intervals; return unavailable if independent groups are absent."""
+    if groups is None:
+        return {"available": False, "reason": "No confirmed independent group IDs were supplied; window-level intervals are not reported."}
+    unique_groups = np.unique(groups)
+    if len(unique_groups) < 2:
+        return {"available": False, "reason": "At least two independent test groups are required."}
+    y_true = np.asarray(y_true)
+    predictions = {"KNN": np.asarray(pred_knn), "PNN": np.asarray(pred_pnn)}
+    indices = {group: np.flatnonzero(groups == group) for group in unique_groups}
+    rng = np.random.default_rng(seed)
+    scores = {model: {"Macro-F1": [], "Balanced accuracy": []} for model in predictions}
+    for _ in range(replicates):
+        sampled = rng.choice(unique_groups, size=len(unique_groups), replace=True)
+        idx = np.concatenate([indices[group] for group in sampled])
+        yt = y_true[idx]
+        for model, yp_all in predictions.items():
+            yp = yp_all[idx]
+            recalls = precision_recall_fscore_support(yt, yp, labels=labels, zero_division=0)[1]
+            scores[model]["Macro-F1"].append(float(f1_score(
+                yt, yp, labels=labels, average="macro", zero_division=0
+            )))
+            scores[model]["Balanced accuracy"].append(float(np.mean(recalls)))
+    return {
+        "available": True, "method": "cluster bootstrap by independent group",
+        "confidence_level": 0.95, "groups": int(len(unique_groups)),
+        "replicates": int(replicates),
+        "intervals": {
+            model: {
+                metric: [float(np.quantile(values, .025)), float(np.quantile(values, .975))]
+                for metric, values in metrics.items()
+            }
+            for model, metrics in scores.items()
+        },
+    }
+
 def run_experiment(
     train_df: pd.DataFrame,
     validation_df: pd.DataFrame,
@@ -65,6 +102,7 @@ def run_experiment(
     pnn_prior: str = "متساوية",
     auto_tune: bool = True,
     seed: int = 17,
+    group_columns: list[str] | None = None,
 ) -> dict:
     """Tune K and sigma on validation only, then evaluate the untouched test set."""
     if not feature_cols:
@@ -121,11 +159,19 @@ def run_experiment(
         X_train, y_train, X_val, best_sigma, class_ids, pnn_prior
     )
 
-    # Only after hyperparameters have been selected on validation do we inspect test.
-    pred_knn_test = best_knn_model.predict(X_test)
-    prob_knn_test = best_knn_model.predict_proba(X_test)
+    # Hyperparameters are fixed using validation only. Refit transforms and models on
+    # train+validation, then evaluate once on the untouched test partition.
+    fit_df = pd.concat([train_df, validation_df], ignore_index=True)
+    y_fit = encoder.transform(fit_df[label_col].astype(str))
+    scaler = StandardScaler()
+    X_fit = scaler.fit_transform(fit_df[feature_cols].to_numpy(dtype=float))
+    X_test = scaler.transform(test_df[feature_cols].to_numpy(dtype=float))
+    final_knn_model = KNeighborsClassifier(n_neighbors=int(best_k), weights="uniform")
+    final_knn_model.fit(X_fit, y_fit)
+    pred_knn_test = final_knn_model.predict(X_test)
+    prob_knn_test = final_knn_model.predict_proba(X_test)
     pred_pnn_test, prob_pnn_test = pnn_predict(
-        X_train, y_train, X_test, best_sigma, class_ids, pnn_prior
+        X_fit, y_fit, X_test, best_sigma, class_ids, pnn_prior
     )
 
     val_metrics = {
@@ -174,6 +220,13 @@ def run_experiment(
         "confusion_matrices": confusions,
         "predictions": predictions,
         "validation_predictions": val_predictions,
+        "group_confidence_intervals": _group_bootstrap_intervals(
+            y_test, pred_knn_test, pred_pnn_test, class_ids,
+            test_df[group_columns].astype(str).agg("¦".join, axis=1).to_numpy()
+            if group_columns and all(c in test_df for c in group_columns) else None,
+            seed,
+        ),
+        "evaluation_note": "Hyperparameters selected on validation; final scaler and models refit on train+validation; test held out.",
         "y_test_encoded": y_test,
         "knn_probabilities": prob_knn_test,
         "pnn_probabilities": prob_pnn_test,
@@ -181,3 +234,4 @@ def run_experiment(
         "scaler": scaler,
         "encoder": encoder,
     }
+
