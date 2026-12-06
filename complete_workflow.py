@@ -12,6 +12,7 @@ from data_sources import audit_raw_dataset, clean_raw_dataset
 from experiment_design import recommend_experiment_design
 from experiments import run_experiment
 from signal_processing import preprocess_emg
+from data_quality import build_analysis_plan, inspect_dataset, runtime_provenance
 
 
 DEFAULT_FEATURES = ("MAV", "RMS", "WL", "STD", "MAD")
@@ -108,6 +109,13 @@ def run_complete_experiment(
 
     raw_label_col = raw_name_map[label_col]
     raw_channels = [raw_name_map[c] for c in channels]
+    readiness = inspect_dataset(
+        raw_frame, raw_label_col, raw_channels, groups, boundaries,
+        overlap_percent, sampling_rate_hz,
+    )
+    if readiness["status"] == "blocked":
+        raise ValueError("فشل فحص جاهزية البيانات: " + "؛ ".join(readiness["blockers"]))
+    analysis_plan = build_analysis_plan(readiness, {"sampling_rate_hz": sampling_rate_hz, "window_duration_ms": window_duration_ms, "overlap_percent": overlap_percent})
     quality_before = audit_raw_dataset(raw_frame, raw_channels, raw_label_col)
     cleaned, cleaning_log = clean_raw_dataset(
         raw_frame,
@@ -317,6 +325,7 @@ def run_complete_experiment(
         pnn_prior=pnn_prior,
         auto_tune=True,
         seed=int(design["seed"]),
+        group_columns=split_groups,
     )
 
     strategy = (
@@ -345,6 +354,9 @@ def run_complete_experiment(
         "classes": feature_classes,
         "is_synthetic": bool(dataset.get("is_synthetic", False)),
         "quality_report": quality_before,
+        "readiness_report": readiness,
+        "analysis_plan": analysis_plan,
+        "provenance": runtime_provenance(dataset.get("sha256"), {"window_samples": int(window), "overlap_percent": int(overlap_percent), "features": feature_set, "groups": split_groups}),
         "cleaning_log": cleaning_log,
         "class_window_counts": features[label_col].astype(str).value_counts().sort_index().to_dict(),
         "group_columns": split_groups,
@@ -390,9 +402,13 @@ def run_complete_experiment(
         "test": test,
         "experiment_design": design,
         "quality_report": quality_before,
+        "readiness_report": readiness,
+        "analysis_plan": analysis_plan,
+        "provenance": runtime_provenance(dataset.get("sha256"), {"window_samples": int(window), "overlap_percent": int(overlap_percent), "features": feature_set, "groups": split_groups}),
         "cleaning_log": cleaning_log,
         "dataset": dataset,
         "preprocessing": preprocessing,
         "experiment": experiment,
         "processing_notes": processing_notes,
     }
+
